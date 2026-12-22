@@ -312,6 +312,7 @@ def build_site(state: dict) -> None:
   .grid {{ display:grid; grid-template-columns:repeat(auto-fill,minmax(280px,1fr)); gap:1rem; margin-top:1rem; }}
   .job {{ background:var(--panel); border-radius:12px; padding:1rem 1.15rem; border-top:3px solid var(--accent); display:flex; flex-direction:column; }}
   .job[data-comp="Air Force Reserve"] {{ border-top-color:var(--ok); }}
+  .job[hidden] {{ display:none; }}
   .top {{ display:flex; gap:.35rem; flex-wrap:wrap; }}
   .tag {{ font-size:.7rem; font-weight:700; padding:.12rem .5rem; border-radius:4px; }}
   .comp {{ background:rgba(154,165,177,.15); color:var(--mute); }}
