@@ -9,8 +9,8 @@ allows these):
   2. /squadrons/<name> for each squadron accepting UPT - its open jobs with
      aircraft, application deadline and job link
 
-Sends a phone alert for each new UPT posting and rebuilds a web page of all
-open UPT postings. Rated postings are ignored.
+Sends a phone alert for each new UPT posting and rebuilds two web pages of all
+open UPT postings: index.html (cards) and list.html (one line per posting). Rated postings are ignored.
 
 Standard library only - no pip installs needed.
 
@@ -25,6 +25,7 @@ Environment variables (all optional):
   NTFY_SERVER   defaults to https://ntfy.sh
   SITE_URL      link opened when you tap an alert
   SITE_DOMAIN   custom domain for GitHub Pages, e.g. jobs.peanutsandalmonds.com
+  SITE_TZ       time zone for dates on the pages (default America/Denver)
   DELAY         seconds between squadron page requests (default 1.5)
 """
 
@@ -38,6 +39,7 @@ import sys
 import time
 import urllib.request
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 BASE_URL = "https://app.milrecruiter.com"
 SQUADRONS_URL = BASE_URL + "/squadrons"
@@ -224,8 +226,19 @@ def notify(alerts: list[str]) -> None:
 
 
 # --------------------------------------------------------------------------
-# Web page
+# Web pages: index.html (cards) and list.html (one line per posting)
 # --------------------------------------------------------------------------
+
+SOON_DAYS = 14
+SHORT_COMPONENT = {"Air National Guard": "Guard", "Air Force Reserve": "Reserve"}
+
+
+def _local_tz() -> dt.tzinfo:
+    try:
+        return ZoneInfo(os.environ.get("SITE_TZ", "").strip() or "America/Denver")
+    except (ZoneInfoNotFoundError, ValueError):
+        return dt.timezone.utc
+
 
 def _deadline(job: dict) -> dt.date | None:
     try:
@@ -241,132 +254,247 @@ def _date(iso: str | None) -> dt.date | None:
         return None
 
 
-def _card(job: dict, today: dt.date, baseline: dt.date) -> str:
+def _nice_date(d: dt.date) -> str:
+    return f"{d:%b} {d.day}, {d.year}"
+
+
+def _view(job: dict, today: dt.date, baseline: dt.date) -> dict:
+    """Everything the two pages show about one posting, already HTML-escaped."""
     e = html.escape
-    first = _date(job.get("first_seen"))
-    is_new = first and first > baseline and (today - first).days <= 3
     d = _deadline(job)
-    if d:
-        left = (d - today).days
-        cls = " soon" if 0 <= left <= 14 else ""
-        when = f'<span class="dl{cls}"><b>{d:%b %d, %Y}</b> &middot; {left} days left</span>'
+    days = (d - today).days if d else None
+    raw = (job.get("deadline") or "").strip()
+
+    if days is None:
+        until_filled = raw.lower() == "open until filled"
+        left = "Open until filled" if until_filled else (raw or "Deadline not listed")
+        by = "No set deadline" if until_filled else "Check the posting"
+        num, unit, date = "Open", "", "Until filled" if until_filled else (raw or "Not listed")
+        group = "Open until filled" if until_filled else "Other deadlines"
+    elif days < 0:
+        left, by, group = "Deadline passed", f"Was {_nice_date(d)}", "Deadline passed"
+        num, unit, date = "Passed", "", _nice_date(d)
     else:
-        when = f'<span class="dl"><b>{e(job.get("deadline") or "Not listed")}</b></span>'
+        left = "Closes today" if days == 0 else f"{days} day{'' if days == 1 else 's'} left"
+        by, date = f"Apply by {_nice_date(d)}", _nice_date(d)
+        num, unit = ("Today", "") if days == 0 else (str(days), "day" if days == 1 else "days")
+        group = ("Closing within 2 weeks" if days <= SOON_DAYS
+                 else "Next 90 days" if days <= 90 else "Later")
+
+    first = _date(job.get("first_seen"))
+    comp = job.get("component", "")
+    return {
+        "aircraft": e(job["aircraft"]), "squadron": e(job["squadron"]), "location": e(job["location"]),
+        "url": e(job["url"]), "squadron_url": e(job["squadron_url"]),
+        "comp": e(SHORT_COMPONENT.get(comp, comp)),
+        "left": e(left), "by": e(by), "num": e(num), "unit": unit, "date": e(date), "group": group,
+        "soon": days is not None and 0 <= days <= SOON_DAYS,
+        "new": bool(first and first > baseline and (today - first).days <= 3),
+    }
+
+
+NEW_TAG = '<span class="tag new">New</span>'
+
+
+def _card(v: dict) -> str:
     return f"""
-      <article class="job" data-comp="{e(job['component'])}">
+    <article class="card job{' soon' if v['soon'] else ''}" data-comp="{v['comp']}">
+      <div class="body">
         <div class="top">
-          <span class="tag comp">{e(job['component'])}</span>
-          {'<span class="tag new">NEW</span>' if is_new else ''}
+          <span class="aircraft">{v['aircraft']}</span>
+          <span class="tags">{NEW_TAG if v['new'] else ''}<span class="tag {v['comp'].lower()}">{v['comp']}</span></span>
         </div>
-        <h3><a href="{e(job['squadron_url'])}" target="_blank" rel="noopener">{e(job['squadron'])}</a></h3>
-        <p class="meta">&#9992; {e(job['aircraft'])} &nbsp;&middot;&nbsp; &#128205; {e(job['location'])}</p>
-        <p class="deadline">Application deadline: {when}</p>
-        <a class="btn" href="{e(job['url'])}" target="_blank" rel="noopener">View job &rarr;</a>
+        <h2><a href="{v['squadron_url']}" target="_blank" rel="noopener">{v['squadron']}</a></h2>
+        <p class="loc">{v['location']}</p>
+      </div>
+      <div class="foot">
+        <div><span class="left">{v['left']}</span><span class="by">{v['by']}</span></div>
+        <a class="view" href="{v['url']}" target="_blank" rel="noopener" aria-label="View job: {v['aircraft']}, {v['squadron']}">View job</a>
+      </div>
+    </article>"""
+
+
+def _row(v: dict) -> str:
+    return f"""
+      <article class="row job{' soon' if v['soon'] else ''}" data-comp="{v['comp']}">
+        <div class="days"><span class="num{'' if v['unit'] else ' word'}">{v['num']}</span> {v['unit']}</div>
+        <div class="aircraft">{v['aircraft']}</div>
+        <div><h3><a href="{v['squadron_url']}" target="_blank" rel="noopener">{v['squadron']}</a></h3><p class="loc">{v['location']}</p></div>
+        <div class="tags">{v['comp']}{NEW_TAG if v['new'] else ''}</div>
+        <div>{v['date']}</div>
+        <a class="view" href="{v['url']}" target="_blank" rel="noopener" aria-label="View job: {v['aircraft']}, {v['squadron']}">View job</a>
       </article>"""
+
+
+CSS = """
+  * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
+  body { margin:0; padding:48px 24px 64px; background:#0d1b2a; color:#fff; font-family:"Helvetica Neue",Helvetica,Arial,sans-serif; line-height:1.35; }
+  .wrap { max-width:1120px; margin:0 auto; display:flex; flex-direction:column; gap:32px; }
+  h1,h2,h3,p { margin:0; }
+  a { color:#fff; } a:hover { color:#f4a261; }
+  a:focus-visible, button:focus-visible { outline:3px solid #f4a261; outline-offset:3px; }
+  header { display:flex; flex-wrap:wrap; align-items:flex-end; justify-content:space-between; gap:24px; }
+  h1 { font-size:40px; line-height:1.1; letter-spacing:-.02em; }
+  .sub { margin-top:8px; font-size:17px; color:#c3ccd6; }
+  .controls { display:flex; flex-wrap:wrap; gap:12px 24px; }
+  .group { display:flex; flex-wrap:wrap; gap:8px; }
+  .btn { display:inline-flex; align-items:center; min-height:44px; padding:0 18px; border:1px solid #6b7d93; border-radius:6px; background:transparent; color:#fff; font-family:inherit; font-size:16px; font-weight:700; text-decoration:none; cursor:pointer; }
+  .btn:hover { color:#fff; border-color:#fff; }
+  .btn.on, .btn.on:hover { background:#fff; border-color:#fff; color:#0d1b2a; }
+  .tags { display:flex; align-items:center; gap:6px; }
+  .tag { padding:4px 9px; border:1px solid #dfe5ec; border-radius:4px; font-size:14px; line-height:1; font-weight:700; }
+  .tag.guard { background:#dfe5ec; color:#0d1b2a; }
+  .tag.new { background:#7fd8c9; border-color:#7fd8c9; color:#0d1b2a; }
+  .job h2 a, .job h3 a { color:inherit; text-decoration:none; }
+  .job h2 a:hover, .job h3 a:hover { text-decoration:underline; text-underline-offset:3px; }
+  .loc { font-size:16px; color:#c3ccd6; }
+  .view { display:inline-flex; align-items:center; min-height:44px; font-size:16px; font-weight:700; color:inherit; text-underline-offset:4px; white-space:nowrap; }
+  .soon .view:hover { color:inherit; }
+  .empty { font-size:17px; color:#c3ccd6; }
+
+  .cards { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr)); gap:20px; }
+  .card { display:flex; flex-direction:column; background:#1b2a41; border-radius:10px; overflow:hidden; }
+  .card .body { flex:1; padding:22px 22px 20px; }
+  .card .top { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:14px; }
+  .card .aircraft { font-size:36px; line-height:1; font-weight:700; letter-spacing:-.02em; }
+  .card h2 { font-size:19px; line-height:1.25; margin-bottom:4px; }
+  .card .foot { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px 22px; background:#263850; }
+  .card .left { display:block; font-size:20px; line-height:1.2; font-weight:700; }
+  .card .by { display:block; margin-top:2px; font-size:15px; color:#c3ccd6; }
+  .card.soon .foot { background:#f4a261; color:#0d1b2a; }
+  .card.soon .by { color:#0d1b2a; }
+
+  .list { display:flex; flex-direction:column; gap:32px; }
+  .list h2 { font-size:20px; margin-bottom:10px; }
+  .list .urgent h2 { color:#f4a261; }
+  .rows { display:flex; flex-direction:column; gap:2px; border-radius:10px; overflow:hidden; }
+  .row { display:grid; grid-template-columns:120px 110px minmax(0,1fr) 150px 130px 80px; align-items:center; column-gap:20px; min-height:72px; padding:10px 22px; background:#1b2a41; font-size:16px; }
+  .row .num { font-size:28px; line-height:1.1; font-weight:700; }
+  .row .num.word { font-size:20px; }
+  .row .aircraft { font-size:22px; line-height:1.2; font-weight:700; }
+  .row h3 { font-size:18px; line-height:1.3; }
+  .row.soon { background:#f4a261; color:#0d1b2a; }
+  .row.soon .loc { color:#0d1b2a; }
+
+  .past { border-top:1px solid #33415c; padding-top:24px; }
+  .past h2 { font-size:20px; margin-bottom:10px; }
+  .past ul { margin:0; padding-left:20px; font-size:16px; color:#c3ccd6; }
+  .past li { margin-bottom:6px; }
+  footer { font-size:15px; color:#c3ccd6; }
+  footer a { color:inherit; }
+  @media (max-width:820px) {
+    body { padding:32px 16px 48px; }
+    h1 { font-size:34px; }
+    .btn { padding:0 14px; }
+    .row { grid-template-columns:84px minmax(0,1fr) auto; column-gap:12px; row-gap:2px; padding:14px 16px 6px; }
+    .row > :nth-child(4) { grid-area:1 / 3; }
+    .row > :nth-child(3) { grid-area:2 / 2 / auto / span 2; }
+    .row > :nth-child(5) { grid-area:3 / 2; }
+    .row > .view { grid-area:3 / 3; }
+  }
+"""
+
+# Filters postings, and carries the choice over when switching between the two pages.
+JS = """
+  const buttons = [...document.querySelectorAll("[data-filter]")];
+  function show(pick) {
+    if (!buttons.some(b => b.dataset.filter === pick)) pick = "";
+    buttons.forEach(b => {
+      const on = b.dataset.filter === pick;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-pressed", on);
+    });
+    document.querySelectorAll(".job").forEach(j => j.hidden = !!pick && j.dataset.comp !== pick);
+    document.querySelectorAll(".list section").forEach(s => s.hidden = !s.querySelector(".job:not([hidden])"));
+    document.querySelectorAll("[data-page]").forEach(a => a.href = a.dataset.page + (pick ? "#" + pick : ""));
+    history.replaceState(null, "", pick ? "#" + pick : location.pathname + location.search);
+  }
+  buttons.forEach(b => b.onclick = () => show(b.dataset.filter));
+  show(decodeURIComponent(location.hash.slice(1)));
+"""
+
+
+def _page(view: str, content: str, views: list[dict], closed_html: str, checked: str, n_squadrons: int) -> str:
+    counts = {"": len(views)}
+    for short in SHORT_COMPONENT.values():
+        counts[short] = sum(v["comp"] == short for v in views)
+    filters = "".join(
+        f'<button type="button" class="btn{"" if key else " on"}" data-filter="{key}" '
+        f'aria-pressed="{"false" if key else "true"}">{key or "All"} {n}</button>' for key, n in counts.items())
+    switch = "".join(
+        f'<a class="btn{" on" if name == view else ""}" href="{href}" data-page="{href}"'
+        f'{" aria-current=" + chr(34) + "page" + chr(34) if name == view else ""}>{name}</a>'
+        for name, href in (("Cards", "./"), ("List", "list.html")))
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UPT Job Tracker{' - List' if view == 'List' else ''}</title>
+<style>{CSS}</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <div>
+    <h1>UPT Job Tracker</h1>
+    <p class="sub">Soonest deadline first. Last checked {checked}.</p>
+  </div>
+  <div class="controls">
+    <nav class="group" aria-label="View">{switch}</nav>
+    <div class="group" role="group" aria-label="Filter by component">{filters}</div>
+  </div>
+</header>
+<main>{content or '<p class="empty">No open postings right now.</p>'}</main>
+<section class="past">
+  <h2>Recently removed</h2>
+  <ul>{closed_html}</ul>
+</section>
+<footer>Data from the public <a href="{SQUADRONS_URL}">MilRecruiter squadron pages</a>. {n_squadrons} squadrons tracked.</footer>
+</div>
+<script>{JS}</script>
+</body>
+</html>
+"""
 
 
 def build_site(state: dict) -> None:
     SITE_DIR.mkdir(parents=True, exist_ok=True)
     e = html.escape
-    now = dt.datetime.fromisoformat(state["last_checked"])
+    now = dt.datetime.fromisoformat(state["last_checked"]).astimezone(_local_tz())
     today = now.date()
+    checked = f"{now:%b} {now.day}, {now.hour % 12 or 12}:{now:%M %p %Z}"
     jobs = list(state["jobs"].values())
-    baseline = min((_date(j.get("first_seen")) for j in jobs), default=today)
+    baseline = min((d for j in jobs if (d := _date(j.get("first_seen")))), default=today)
 
-    active = sorted([j for j in jobs if j.get("active")],
-                    key=lambda j: (_deadline(j) or dt.date.max, j["squadron"]))
+    def order(job: dict):
+        d = _deadline(job)
+        return (d is None, bool(d and d < today), d or dt.date.max, job["squadron"])
+
+    active = sorted([j for j in jobs if j.get("active")], key=order)
     closed = sorted([j for j in jobs if not j.get("active")],
                     key=lambda j: j.get("closed_on", ""), reverse=True)[:25]
-    n_sq = len({j["slug"] for j in active})
-    n_ang = sum(j["component"] == "Air National Guard" for j in active)
-    n_afr = sum(j["component"] == "Air Force Reserve" for j in active)
-
-    cards = "".join(_card(j, today, baseline) for j in active) or '<p class="empty">No open postings right now.</p>'
     closed_html = "".join(
-        f"<li>{e(j['squadron'])} ({e(j['aircraft'])}, {e(j['location'])}) &mdash; deadline {e(j['deadline'])}, "
-        f"removed {_date(j.get('closed_on')):%b %d}</li>" for j in closed
-    ) or "<li>None yet.</li>"
+        f"<li>{e(j['squadron'])} ({e(j['aircraft'])}, {e(j['location'])}), deadline "
+        f"{e(_nice_date(_deadline(j)) if _deadline(j) else j.get('deadline') or 'not listed')}"
+        + (f", removed {c:%b} {c.day}" if (c := _date(j.get("closed_on"))) else "") + "</li>"
+        for j in closed) or "<li>None yet.</li>"
 
-    page = f"""<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>UPT Job Tracker &middot; Peanuts &amp; Almonds</title>
-<style>
-  :root {{ --bg:#0d1b2a; --panel:#1b263b; --line:#33415c; --ink:#e0e1dd; --mute:#9aa5b1; --accent:#f4a261; --ok:#2a9d8f; --warn:#e76f51; }}
-  * {{ box-sizing:border-box; }}
-  body {{ margin:0; font-family:system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--bg); color:var(--ink); line-height:1.5; }}
-  header, main {{ max-width:960px; margin:auto; padding:0 1.25rem; }}
-  header {{ padding-top:2.5rem; padding-bottom:1.25rem; }}
-  header h1 {{ margin:0; font-size:2rem; }}
-  header p {{ margin:.35rem 0 0; color:var(--mute); }}
-  .stats {{ display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:1rem; margin-bottom:1.25rem; }}
-  .stat {{ background:var(--panel); border-radius:10px; padding:.9rem 1.2rem; }}
-  .stat b {{ display:block; font-size:1.8rem; color:var(--accent); }}
-  .stat span {{ color:var(--mute); font-size:.9rem; }}
-  .filters {{ display:flex; gap:.5rem; margin-bottom:.6rem; flex-wrap:wrap; align-items:center; }}
-  .filters small {{ color:var(--mute); width:4.5rem; }}
-  .filters button {{ background:var(--panel); color:var(--ink); border:1px solid var(--line); border-radius:999px; padding:.3rem .85rem; cursor:pointer; font:inherit; font-size:.85rem; }}
-  .filters button.on {{ background:var(--accent); color:#1b263b; border-color:var(--accent); font-weight:600; }}
-  .grid {{ display:grid; grid-template-columns:repeat(auto-fill,minmax(280px,1fr)); gap:1rem; margin-top:1rem; }}
-  .job {{ background:var(--panel); border-radius:12px; padding:1rem 1.15rem; border-top:3px solid var(--accent); display:flex; flex-direction:column; }}
-  .job[data-comp="Air Force Reserve"] {{ border-top-color:var(--ok); }}
-  .job[hidden] {{ display:none; }}
-  .top {{ display:flex; gap:.35rem; flex-wrap:wrap; }}
-  .tag {{ font-size:.7rem; font-weight:700; padding:.12rem .5rem; border-radius:4px; }}
-  .comp {{ background:rgba(154,165,177,.15); color:var(--mute); }}
-  .new {{ background:var(--ok); color:#fff; }}
-  .job h3 {{ margin:.55rem 0 0; font-size:1.1rem; }}
-  .job h3 a {{ color:var(--ink); text-decoration:none; }}
-  .job h3 a:hover {{ color:var(--accent); }}
-  .meta {{ margin:.15rem 0 0; color:var(--mute); font-size:.9rem; }}
-  .deadline {{ margin:.55rem 0 0; font-size:.88rem; color:var(--mute); }}
-  .dl b {{ color:var(--ink); }}
-  .dl.soon b {{ color:var(--warn); }}
-  .btn {{ margin-top:auto; padding-top:.6rem; color:var(--accent); text-decoration:none; font-weight:600; font-size:.9rem; }}
-  .btn:hover {{ text-decoration:underline; }}
-  h2 {{ font-size:1rem; color:var(--mute); text-transform:uppercase; letter-spacing:.08em; margin-top:2.25rem; }}
-  ul.past {{ color:var(--mute); padding-left:1.1rem; font-size:.88rem; }}
-  ul.past li {{ margin-bottom:.25rem; }}
-  .empty {{ color:var(--mute); }}
-  footer {{ text-align:center; color:var(--mute); font-size:.8rem; padding:2rem 0; }}
-  footer a {{ color:var(--mute); }}
-</style>
-</head>
-<body>
-<header>
-  <h1>&#9992; UPT Job Tracker</h1>
-  <p>Open Undergraduate Pilot Training postings from Guard and Reserve squadrons on MilRecruiter, soonest deadline first.</p>
-</header>
-<main>
-  <div class="stats">
-    <div class="stat"><b>{len(active)}</b><span>UPT postings ({n_sq} squadrons)</span></div>
-    <div class="stat"><b>{n_ang}</b><span>Air National Guard</span></div>
-    <div class="stat"><b>{n_afr}</b><span>Air Force Reserve</span></div>
-    <div class="stat"><b>{now:%b %d}</b><span>last checked {now:%H:%M} UTC</span></div>
-  </div>
-  <div class="filters" data-key="comp">
-    <small>Component</small>
-    <button class="on" data-v="">All</button><button data-v="Air National Guard">Air National Guard</button><button data-v="Air Force Reserve">Air Force Reserve</button>
-  </div>
-  <div class="grid">{cards}</div>
-  <h2>Recently removed UPT postings</h2>
-  <ul class="past">{closed_html}</ul>
-</main>
-<footer>Data from the public <a href="{SQUADRONS_URL}">MilRecruiter squadron pages</a> &middot; {len(state['squadrons'])} squadrons tracked &middot; peanutsandalmonds.com</footer>
-<script>
-  const f = {{ comp: "" }};
-  document.querySelectorAll(".filters").forEach(group => group.querySelectorAll("button").forEach(b => b.onclick = () => {{
-    group.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
-    f[group.dataset.key] = b.dataset.v;
-    document.querySelectorAll(".job").forEach(c => c.hidden = !!f.comp && c.dataset.comp !== f.comp);
-  }}));
-</script>
-</body>
-</html>
-"""
-    (SITE_DIR / "index.html").write_text(page)
+    views = [_view(j, today, baseline) for j in active]
+    groups: dict[str, list[dict]] = {}
+    for v in views:
+        groups.setdefault(v["group"], []).append(v)
+
+    cards = f'<div class="cards">{"".join(map(_card, views))}\n  </div>' if views else ""
+    rows = "".join(
+        f'\n    <section{" class=urgent" if vs[0]["soon"] else ""}><h2>{name}</h2><div class="rows">'
+        f'{"".join(map(_row, vs))}\n    </div></section>' for name, vs in groups.items())
+    rows = f'<div class="list">{rows}\n  </div>' if views else ""
+
+    common = (views, closed_html, checked, len(state["squadrons"]))
+    (SITE_DIR / "index.html").write_text(_page("Cards", cards, *common), encoding="utf-8")
+    (SITE_DIR / "list.html").write_text(_page("List", rows, *common), encoding="utf-8")
     (SITE_DIR / "jobs.json").write_text(json.dumps(
         {"last_checked": state["last_checked"], "open": active, "recently_removed": closed}, indent=2))
     domain = os.environ.get("SITE_DOMAIN", "").strip()

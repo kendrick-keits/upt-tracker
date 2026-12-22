@@ -7,4 +7,4 @@ MilRecruiter has no public API, so this reads its public pages every 3 hours (it
 The watcher does three things:
 1. Tracks every open UPT posting by its job ID.
 2. Sends a **push notification to your phone** for each new UPT posting or deadline change.
-3. Publishes a **web page** of all open UPT postings, soonest deadline first. It has ANG/Reserve filters and lists postings that were recently removed. For example, it can live at 
+3. Builds two **web pages** of all open UPT postings, soonest deadline first: cards (`index.html`) and a one-line-per-posting list (`list.html`). Both have Guard/Reserve filters and list postings that were recently removed. For example, it can live at 
