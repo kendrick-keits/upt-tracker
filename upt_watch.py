@@ -286,31 +286,26 @@ def _view(job: dict, today: dt.date, baseline: dt.date) -> dict:
     return {
         "aircraft": e(job["aircraft"]), "squadron": e(job["squadron"]), "location": e(job["location"]),
         "url": e(job["url"]), "squadron_url": e(job["squadron_url"]),
-        "comp": e(SHORT_COMPONENT.get(comp, comp)),
+        "comp": e(SHORT_COMPONENT.get(comp, comp)), "component": e(comp),
         "left": e(left), "by": e(by), "num": e(num), "unit": unit, "date": e(date), "group": group,
+        "dated": days is not None,
         "soon": days is not None and 0 <= days <= SOON_DAYS,
         "new": bool(first and first > baseline and (today - first).days <= 3),
     }
 
 
-NEW_TAG = '<span class="tag new">New</span>'
+NEW_TAG = '<span class="tag new">NEW</span>'
 
 
 def _card(v: dict) -> str:
+    when = f"<b>{v['date']}</b> &middot; {v['left']}" if v["dated"] else f"<b>{v['left']}</b>"
     return f"""
     <article class="card job{' soon' if v['soon'] else ''}" data-comp="{v['comp']}">
-      <div class="body">
-        <div class="top">
-          <span class="aircraft">{v['aircraft']}</span>
-          <span class="tags">{NEW_TAG if v['new'] else ''}<span class="tag {v['comp'].lower()}">{v['comp']}</span></span>
-        </div>
-        <h2><a href="{v['squadron_url']}" target="_blank" rel="noopener">{v['squadron']}</a></h2>
-        <p class="loc">{v['location']}</p>
-      </div>
-      <div class="foot">
-        <div><span class="left">{v['left']}</span><span class="by">{v['by']}</span></div>
-        <a class="view" href="{v['url']}" target="_blank" rel="noopener" aria-label="View job: {v['aircraft']}, {v['squadron']}">View job</a>
-      </div>
+      <div class="tags"><span class="tag">{v['component']}</span>{NEW_TAG if v['new'] else ''}</div>
+      <h3><a href="{v['squadron_url']}" target="_blank" rel="noopener">{v['squadron']}</a></h3>
+      <p class="meta">&#9992; {v['aircraft']} &nbsp;&middot;&nbsp; &#128205; {v['location']}</p>
+      <p class="deadline">Application deadline: <span class="dl">{when}</span></p>
+      <a class="view" href="{v['url']}" target="_blank" rel="noopener" aria-label="View job: {v['aircraft']}, {v['squadron']}">View job &rarr;</a>
     </article>"""
 
 
@@ -319,75 +314,69 @@ def _row(v: dict) -> str:
       <article class="row job{' soon' if v['soon'] else ''}" data-comp="{v['comp']}">
         <div class="days"><span class="num{'' if v['unit'] else ' word'}">{v['num']}</span> {v['unit']}</div>
         <div class="aircraft">{v['aircraft']}</div>
-        <div><h3><a href="{v['squadron_url']}" target="_blank" rel="noopener">{v['squadron']}</a></h3><p class="loc">{v['location']}</p></div>
-        <div class="tags">{v['comp']}{NEW_TAG if v['new'] else ''}</div>
+        <div><h3><a href="{v['squadron_url']}" target="_blank" rel="noopener">{v['squadron']}</a></h3><p class="meta">{v['location']}</p></div>
+        <div class="tags"><span class="tag">{v['comp']}</span>{NEW_TAG if v['new'] else ''}</div>
         <div>{v['date']}</div>
-        <a class="view" href="{v['url']}" target="_blank" rel="noopener" aria-label="View job: {v['aircraft']}, {v['squadron']}">View job</a>
+        <a class="view" href="{v['url']}" target="_blank" rel="noopener" aria-label="View job: {v['aircraft']}, {v['squadron']}">View job &rarr;</a>
       </article>"""
 
 
 CSS = """
+  :root { --bg:#0d1b2a; --panel:#1b263b; --line:#33415c; --ink:#e0e1dd; --mute:#9aa5b1; --accent:#f4a261; --ok:#2a9d8f; --warn:#e76f51; }
   * { box-sizing:border-box; }
   [hidden] { display:none !important; }
-  body { margin:0; padding:48px 24px 64px; background:#0d1b2a; color:#fff; font-family:"Helvetica Neue",Helvetica,Arial,sans-serif; line-height:1.35; }
-  .wrap { max-width:1120px; margin:0 auto; display:flex; flex-direction:column; gap:32px; }
-  h1,h2,h3,p { margin:0; }
-  a { color:#fff; } a:hover { color:#f4a261; }
-  a:focus-visible, button:focus-visible { outline:3px solid #f4a261; outline-offset:3px; }
-  header { display:flex; flex-wrap:wrap; align-items:flex-end; justify-content:space-between; gap:24px; }
-  h1 { font-size:40px; line-height:1.1; letter-spacing:-.02em; }
-  .sub { margin-top:8px; font-size:17px; color:#c3ccd6; }
-  .controls { display:flex; flex-wrap:wrap; gap:12px 24px; }
-  .group { display:flex; flex-wrap:wrap; gap:8px; }
-  .btn { display:inline-flex; align-items:center; min-height:44px; padding:0 18px; border:1px solid #6b7d93; border-radius:6px; background:transparent; color:#fff; font-family:inherit; font-size:16px; font-weight:700; text-decoration:none; cursor:pointer; }
-  .btn:hover { color:#fff; border-color:#fff; }
-  .btn.on, .btn.on:hover { background:#fff; border-color:#fff; color:#0d1b2a; }
-  .tags { display:flex; align-items:center; gap:6px; }
-  .tag { padding:4px 9px; border:1px solid #dfe5ec; border-radius:4px; font-size:14px; line-height:1; font-weight:700; }
-  .tag.guard { background:#dfe5ec; color:#0d1b2a; }
-  .tag.new { background:#7fd8c9; border-color:#7fd8c9; color:#0d1b2a; }
-  .job h2 a, .job h3 a { color:inherit; text-decoration:none; }
-  .job h2 a:hover, .job h3 a:hover { text-decoration:underline; text-underline-offset:3px; }
-  .loc { font-size:16px; color:#c3ccd6; }
-  .view { display:inline-flex; align-items:center; min-height:44px; font-size:16px; font-weight:700; color:inherit; text-underline-offset:4px; white-space:nowrap; }
-  .soon .view:hover { color:inherit; }
-  .empty { font-size:17px; color:#c3ccd6; }
+  body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--bg); color:var(--ink); line-height:1.5; }
+  header, main, footer { max-width:960px; margin:auto; padding:0 1.25rem; }
+  header { padding-top:2.5rem; padding-bottom:1.25rem; }
+  header h1 { margin:0; font-size:2rem; }
+  header p { margin:.35rem 0 0; color:var(--mute); }
+  a:focus-visible, button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:1rem; margin-bottom:1.25rem; }
+  .stat { background:var(--panel); border-radius:10px; padding:.9rem 1.2rem; }
+  .stat b { display:block; font-size:1.8rem; color:var(--accent); }
+  .stat span { color:var(--mute); font-size:.9rem; }
+  .filters { display:flex; gap:.5rem; margin-bottom:.6rem; flex-wrap:wrap; align-items:center; }
+  .filters small { color:var(--mute); width:4.5rem; }
+  .btn { background:var(--panel); color:var(--ink); border:1px solid var(--line); border-radius:999px; padding:.3rem .85rem; cursor:pointer; font:inherit; font-size:.85rem; text-decoration:none; }
+  .btn.on { background:var(--accent); color:#1b263b; border-color:var(--accent); font-weight:600; }
+  .tags { display:flex; gap:.35rem; flex-wrap:wrap; align-items:center; }
+  .tag { font-size:.7rem; font-weight:700; padding:.12rem .5rem; border-radius:4px; background:rgba(154,165,177,.15); color:var(--mute); }
+  .tag.new { background:var(--ok); color:#fff; }
+  .job h3 { margin:0; font-size:1.1rem; }
+  .job h3 a { color:var(--ink); text-decoration:none; }
+  .job h3 a:hover { color:var(--accent); }
+  .meta { margin:.15rem 0 0; color:var(--mute); font-size:.9rem; }
+  .view { color:var(--accent); text-decoration:none; font-weight:600; font-size:.9rem; white-space:nowrap; }
+  .view:hover { text-decoration:underline; }
+  h2 { font-size:1rem; color:var(--mute); text-transform:uppercase; letter-spacing:.08em; margin:2.25rem 0 1rem; }
+  .empty { color:var(--mute); }
 
-  .cards { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr)); gap:20px; }
-  .card { display:flex; flex-direction:column; background:#1b2a41; border-radius:10px; overflow:hidden; }
-  .card .body { flex:1; padding:22px 22px 20px; }
-  .card .top { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:14px; }
-  .card .aircraft { font-size:36px; line-height:1; font-weight:700; letter-spacing:-.02em; }
-  .card h2 { font-size:19px; line-height:1.25; margin-bottom:4px; }
-  .card .foot { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px 22px; background:#263850; }
-  .card .left { display:block; font-size:20px; line-height:1.2; font-weight:700; }
-  .card .by { display:block; margin-top:2px; font-size:15px; color:#c3ccd6; }
-  .card.soon .foot { background:#f4a261; color:#0d1b2a; }
-  .card.soon .by { color:#0d1b2a; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fill,minmax(280px,1fr)); gap:1rem; margin-top:1rem; }
+  .card { background:var(--panel); border-radius:12px; padding:1rem 1.15rem; border-top:3px solid var(--accent); display:flex; flex-direction:column; }
+  .card[data-comp="Reserve"] { border-top-color:var(--ok); }
+  .card h3 { margin-top:.55rem; }
+  .card .deadline { margin:.55rem 0 0; font-size:.88rem; color:var(--mute); }
+  .card .dl b { color:var(--ink); }
+  .card.soon .dl b { color:var(--warn); }
+  .card .view { margin-top:auto; padding-top:.6rem; }
 
-  .list { display:flex; flex-direction:column; gap:32px; }
-  .list h2 { font-size:20px; margin-bottom:10px; }
-  .list .urgent h2 { color:#f4a261; }
-  .rows { display:flex; flex-direction:column; gap:2px; border-radius:10px; overflow:hidden; }
-  .row { display:grid; grid-template-columns:120px 110px minmax(0,1fr) 150px 130px 80px; align-items:center; column-gap:20px; min-height:72px; padding:10px 22px; background:#1b2a41; font-size:16px; }
-  .row .num { font-size:28px; line-height:1.1; font-weight:700; }
-  .row .num.word { font-size:20px; }
-  .row .aircraft { font-size:22px; line-height:1.2; font-weight:700; }
-  .row h3 { font-size:18px; line-height:1.3; }
-  .row.soon { background:#f4a261; color:#0d1b2a; }
-  .row.soon .loc { color:#0d1b2a; }
+  .list h2 { margin:1.5rem 0 .6rem; }
+  .rows { display:flex; flex-direction:column; gap:2px; border-radius:12px; overflow:hidden; }
+  .row { display:grid; grid-template-columns:100px 85px minmax(0,1fr) 125px 105px 85px; align-items:center; column-gap:1rem; padding:.7rem 1.15rem; background:var(--panel); font-size:.9rem; }
+  .row .days { color:var(--mute); }
+  .row .num { font-size:1.4rem; font-weight:700; color:var(--ink); }
+  .row .num.word { font-size:1.1rem; }
+  .row.soon .num { color:var(--warn); }
+  .row .aircraft { font-size:1.1rem; font-weight:700; }
+  .row h3 { font-size:1rem; line-height:1.35; }
+  .row .meta { margin:0; }
 
-  .past { border-top:1px solid #33415c; padding-top:24px; }
-  .past h2 { font-size:20px; margin-bottom:10px; }
-  .past ul { margin:0; padding-left:20px; font-size:16px; color:#c3ccd6; }
-  .past li { margin-bottom:6px; }
-  footer { font-size:15px; color:#c3ccd6; }
-  footer a { color:inherit; }
+  ul.past { color:var(--mute); padding-left:1.1rem; font-size:.88rem; }
+  ul.past li { margin-bottom:.25rem; }
+  footer { text-align:center; color:var(--mute); font-size:.8rem; padding-top:2rem; padding-bottom:2rem; }
+  footer a { color:var(--mute); }
   @media (max-width:820px) {
-    body { padding:32px 16px 48px; }
-    h1 { font-size:34px; }
-    .btn { padding:0 14px; }
-    .row { grid-template-columns:84px minmax(0,1fr) auto; column-gap:12px; row-gap:2px; padding:14px 16px 6px; }
+    .row { grid-template-columns:84px minmax(0,1fr) auto; column-gap:.75rem; row-gap:2px; padding:.8rem 1rem; }
     .row > :nth-child(4) { grid-area:1 / 3; }
     .row > :nth-child(3) { grid-area:2 / 2 / auto / span 2; }
     .row > :nth-child(5) { grid-area:3 / 2; }
@@ -415,17 +404,17 @@ JS = """
 """
 
 
-def _page(view: str, content: str, views: list[dict], closed_html: str, checked: str, n_squadrons: int) -> str:
-    counts = {"": len(views)}
-    for short in SHORT_COMPONENT.values():
-        counts[short] = sum(v["comp"] == short for v in views)
+def _page(view: str, content: str, views: list[dict], closed_html: str, now: dt.datetime, n_squadrons: int) -> str:
+    counts = {short: sum(v["comp"] == short for v in views) for short in SHORT_COMPONENT.values()}
+    names = {"": "All", **{short: full for full, short in SHORT_COMPONENT.items()}}
     filters = "".join(
         f'<button type="button" class="btn{"" if key else " on"}" data-filter="{key}" '
-        f'aria-pressed="{"false" if key else "true"}">{key or "All"} {n}</button>' for key, n in counts.items())
+        f'aria-pressed="{"false" if key else "true"}">{name}</button>' for key, name in names.items())
     switch = "".join(
         f'<a class="btn{" on" if name == view else ""}" href="{href}" data-page="{href}"'
         f'{" aria-current=" + chr(34) + "page" + chr(34) if name == view else ""}>{name}</a>'
         for name, href in (("Cards", "./"), ("List", "list.html")))
+    n_hiring = len({v["squadron_url"] for v in views})
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -435,24 +424,24 @@ def _page(view: str, content: str, views: list[dict], closed_html: str, checked:
 <style>{CSS}</style>
 </head>
 <body>
-<div class="wrap">
 <header>
-  <div>
-    <h1>UPT Job Tracker</h1>
-    <p class="sub">Soonest deadline first. Last checked {checked}.</p>
-  </div>
-  <div class="controls">
-    <nav class="group" aria-label="View">{switch}</nav>
-    <div class="group" role="group" aria-label="Filter by component">{filters}</div>
-  </div>
+  <h1>&#9992; UPT Job Tracker</h1>
+  <p>Open Undergraduate Pilot Training postings from Guard and Reserve squadrons on MilRecruiter.</p>
 </header>
-<main>{content or '<p class="empty">No open postings right now.</p>'}</main>
-<section class="past">
-  <h2>Recently removed</h2>
-  <ul>{closed_html}</ul>
-</section>
-<footer>Data from the public <a href="{SQUADRONS_URL}">MilRecruiter squadron pages</a>. {n_squadrons} squadrons tracked.</footer>
-</div>
+<main>
+  <div class="stats">
+    <div class="stat"><b>{len(views)}</b><span>UPT postings ({n_hiring} squadrons)</span></div>
+    <div class="stat"><b>{counts["Guard"]}</b><span>Air National Guard</span></div>
+    <div class="stat"><b>{counts["Reserve"]}</b><span>Air Force Reserve</span></div>
+    <div class="stat"><b>{now:%b} {now.day}</b><span>last checked {now.hour % 12 or 12}:{now:%M %p %Z}</span></div>
+  </div>
+  <nav class="filters" aria-label="View"><small>View</small>{switch}</nav>
+  <div class="filters" role="group" aria-label="Filter by component"><small>Component</small>{filters}</div>
+  {content or '<p class="empty">No open postings right now.</p>'}
+  <h2>Recently removed UPT postings</h2>
+  <ul class="past">{closed_html}</ul>
+</main>
+<footer>Data from the public <a href="{SQUADRONS_URL}">MilRecruiter squadron pages</a> &middot; {n_squadrons} squadrons tracked</footer>
 <script>{JS}</script>
 </body>
 </html>
@@ -464,7 +453,6 @@ def build_site(state: dict) -> None:
     e = html.escape
     now = dt.datetime.fromisoformat(state["last_checked"]).astimezone(_local_tz())
     today = now.date()
-    checked = f"{now:%b} {now.day}, {now.hour % 12 or 12}:{now:%M %p %Z}"
     jobs = list(state["jobs"].values())
     baseline = min((d for j in jobs if (d := _date(j.get("first_seen")))), default=today)
 
@@ -488,11 +476,11 @@ def build_site(state: dict) -> None:
 
     cards = f'<div class="cards">{"".join(map(_card, views))}\n  </div>' if views else ""
     rows = "".join(
-        f'\n    <section{" class=urgent" if vs[0]["soon"] else ""}><h2>{name}</h2><div class="rows">'
+        f'\n    <section><h2>{name}</h2><div class="rows">'
         f'{"".join(map(_row, vs))}\n    </div></section>' for name, vs in groups.items())
     rows = f'<div class="list">{rows}\n  </div>' if views else ""
 
-    common = (views, closed_html, checked, len(state["squadrons"]))
+    common = (views, closed_html, now, len(state["squadrons"]))
     (SITE_DIR / "index.html").write_text(_page("Cards", cards, *common), encoding="utf-8")
     (SITE_DIR / "list.html").write_text(_page("List", rows, *common), encoding="utf-8")
     (SITE_DIR / "jobs.json").write_text(json.dumps(
