@@ -1,5 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <rect width="512" height="512" fill="#0d1b2a"/>
-  <path d="M112 436a300 300 0 0 1 288 0" fill="none" stroke="#2a9d8f" stroke-width="20" stroke-linecap="round"/>
-  <path d="M256 92c13 17 20 42 20 70v36l112 82v32l-112-32v44l32 24v22l-52-14-52 14v-22l32-24v-44l-112 32v-32l112-82v-36c0-28 7-53 20-70z" fill="#f4a261"/>
+  <path d="M256 256L442.4 195.4A196 196 0 0 0 436.4 179.4z" fill="#3cc4b2" opacity=".045"/><path d="M256 256L442.4 195.4A196 196 0 0 0 429.1 164.0z" fill="#3cc4b2" opacity=".045"/><path d="M256 256L442.4 195.4A196 196 0 0 0 420.4 149.3z" fill="#3cc4b2" opacity=".045"/><path d="M256 256L442.4 195.4A196 196 0 0 0 410.5 135.3z" fill="#3cc4b2" opacity=".045"/><path d="M256 256L442.4 195.4A196 196 0 0 0 399.3 122.3z" fill="#3cc4b2" opacity=".045"/><path d="M256 256L442.4 195.4A196 196 0 0 0 387.1 110.3z" fill="#3cc4b2" opacity=".045"/><path d="M256 256L442.4 195.4A196 196 0 0 0 374.0 99.5z" fill="#3cc4b2" opacity=".045"/><path d="M256 256L442.4 195.4A196 196 0 0 0 359.9 89.8z" fill="#3cc4b2" opacity=".045"/><path d="M256 256L442.4 195.4A196 196 0 0 0 345.0 81.4z" fill="#3cc4b2" opacity=".045"/><path d="M256 256L442.4 195.4A196 196 0 0 0 329.4 74.3z" fill="#3cc4b2" opacity=".045"/><path d="M256 256L442.4 195.4A196 196 0 0 0 313.3 68.6z" fill="#3cc4b2" opacity=".045"/><path d="M256 256L442.4 195.4A196 196 0 0 0 296.8 64.3z" fill="#3cc4b2" opacity=".045"/><path d="M256 256L442.4 195.4A196 196 0 0 0 279.9 61.5z" fill="#3cc4b2" opacity=".045"/><path d="M256 256L442.4 195.4A196 196 0 0 0 262.8 60.1z" fill="#3cc4b2" opacity=".045"/><path d="M256 256L442.4 195.4A196 196 0 0 0 245.7 60.3z" fill="#3cc4b2" opacity=".045"/><path d="M256 256L442.4 195.4A196 196 0 0 0 228.7 61.9z" fill="#3cc4b2" opacity=".045"/><path d="M256 256L442.4 195.4A196 196 0 0 0 211.9 65.0z" fill="#3cc4b2" opacity=".045"/><path d="M256 256L442.4 195.4A196 196 0 0 0 195.4 69.6z" fill="#3cc4b2" opacity=".045"/>
+  <g fill="none" stroke="#2a9d8f">
+    <circle cx="256" cy="256" r="196" stroke-width="14"/>
+    <circle cx="256" cy="256" r="112" stroke-width="7" opacity=".6"/>
+    <path d="M256 60V452M60 256H452" stroke-width="7" opacity=".45"/>
+  </g>
+  <path d="M256 256L442.4 195.4" stroke="#3cc4b2" stroke-width="13" stroke-linecap="round"/>
+  <circle cx="222.5" cy="276.0" r="11" fill="#f4a261" opacity="0.95"/><circle cx="195.5" cy="308.2" r="9.5" fill="#f4a261" opacity="0.7"/><circle cx="169.8" cy="338.8" r="8" fill="#f4a261" opacity="0.45"/>
+  <g transform="translate(304.8 178.0)">
+    <path d="M0 -58C8 -47 12 -32 12 -16V2L66 40V58L12 43V62L28 75V87L0 80L-28 87V75L-12 62V43L-66 58V40L-12 2V-16C-12 -32 -8 -47 0 -58z" transform="rotate(40) scale(1.12)" fill="#f4a261" stroke="#0d1b2a" stroke-width="12" paint-order="stroke" stroke-linejoin="round"/>
+  </g>
 </svg>
