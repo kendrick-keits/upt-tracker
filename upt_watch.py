@@ -51,7 +51,7 @@ STATE_FILE = ROOT / "data" / "state.json"
 SITE_DIR = ROOT / "site"
 USER_AGENT = "Mozilla/5.0 (personal UPT job watcher; checks every few hours)"
 JOB_TYPE = "UPT"
-VERSION = "1.1"
+VERSION = "1.2"
 ASSETS_DIR = ROOT / "assets"
 
 
@@ -276,6 +276,21 @@ REMIND_FROM_HOUR = 8     # no reminders in the middle of the night
 SHORT_COMPONENT = {"Air National Guard": "Guard", "Air Force Reserve": "Reserve"}
 
 
+# Aircraft groups by designation, in button order. The first match wins.
+AIRCRAFT_GROUPS = [
+    ("heavy", "Heavies", r"[A-Z]*C-|[BEP]-"),           # airlift, tankers, bombers, command and control
+    ("fighter", "Fighter / attack", r"(F|A|EA|OA)-"),
+    ("helo", "Helicopters", r"[A-Z]*H-|[A-Z]*V-22"),
+    ("drone", "Drones", r"[MR]Q-"),
+    ("trainer", "Trainers", r"T-"),
+    ("other", "Other", r""),
+]
+
+
+def _aircraft_group(aircraft: str) -> str:
+    return next(key for key, _, pattern in AIRCRAFT_GROUPS if re.match(pattern, aircraft.strip().upper()))
+
+
 def _local_tz() -> dt.tzinfo:
     try:
         return ZoneInfo(os.environ.get("SITE_TZ", "").strip() or "America/Denver")
@@ -331,7 +346,7 @@ def _view(job: dict, today: dt.date, baseline: dt.date) -> dict:
     bar = (f'<div class="bar {level}" aria-hidden="true"><i style="width:{fill}%"></i></div>'
            if days is not None and days >= 0 else "")
     return {
-        "id": e(job["id"]), "bar": bar,
+        "id": e(job["id"]), "bar": bar, "type": _aircraft_group(job["aircraft"]),
         "aircraft": e(job["aircraft"]), "squadron": e(job["squadron"]), "location": e(job["location"]),
         "url": e(job["url"]), "squadron_url": e(job["squadron_url"]),
         "comp": e(SHORT_COMPONENT.get(comp, comp)), "component": e(comp),
@@ -348,7 +363,7 @@ NEW_TAG = '<span class="tag new">NEW</span>'
 def _card(v: dict) -> str:
     when = f"<b>{v['date']}</b> &middot; {v['left']}" if v["dated"] else f"<b>{v['left']}</b>"
     return f"""
-    <article class="card job{' soon' if v['soon'] else ''}" data-id="{v['id']}" data-comp="{v['comp']}">
+    <article class="card job{' soon' if v['soon'] else ''}" data-id="{v['id']}" data-comp="{v['comp']}" data-type="{v['type']}">
       <div class="tags"><span class="tag">{v['component']}</span>{NEW_TAG if v['new'] else ''}</div>
       <h3><a href="{v['squadron_url']}" target="_blank" rel="noopener">{v['squadron']}</a></h3>
       <p class="meta">&#9992; {v['aircraft']} &nbsp;&middot;&nbsp; &#128205; {v['location']}</p>
@@ -360,7 +375,7 @@ def _card(v: dict) -> str:
 
 def _row(v: dict) -> str:
     return f"""
-      <article class="row job{' soon' if v['soon'] else ''}" data-id="{v['id']}" data-comp="{v['comp']}">
+      <article class="row job{' soon' if v['soon'] else ''}" data-id="{v['id']}" data-comp="{v['comp']}" data-type="{v['type']}">
         <div class="days"><span class="num{'' if v['unit'] else ' word'}">{v['num']}</span> {v['unit']}{v['bar']}</div>
         <div class="aircraft">{v['aircraft']}</div>
         <div><h3><a href="{v['squadron_url']}" target="_blank" rel="noopener">{v['squadron']}</a></h3><p class="meta">{v['location']}</p></div>
@@ -479,13 +494,13 @@ JS = """
   let stars = new Set();
   const load = () => { try { stars = new Set(clean(JSON.parse(localStorage.getItem(KEY)))); } catch { } };
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify([...stars])); } catch { } };
-  const pick = { comp: "", show: "" };
+  const pick = { comp: "", type: "", show: "" };
 
   function press(b, on) { b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); }
   function draw() {
     $(".job").forEach(j => {
       const on = stars.has(j.dataset.id);
-      j.hidden = (!!pick.comp && j.dataset.comp !== pick.comp) || (pick.show === "starred" && !on);
+      j.hidden = (!!pick.comp && j.dataset.comp !== pick.comp) || (!!pick.type && j.dataset.type !== pick.type) || (pick.show === "starred" && !on);
       press(j.querySelector(".star"), on);
     });
     $(".list section").forEach(s => s.hidden = !s.querySelector(".job:not([hidden])"));
@@ -493,6 +508,7 @@ JS = """
     none.hidden = !$(".job").length || !!document.querySelector(".job:not([hidden])");
     none.textContent = pick.show && !stars.size ? "No starred postings yet. Tap the star on a posting to add it here." : "No postings match these filters.";
     $("[data-comp-pick]").forEach(b => press(b, b.dataset.compPick === pick.comp));
+    $("[data-type-pick]").forEach(b => press(b, b.dataset.typePick === pick.type));
     $("[data-show-pick]").forEach(b => press(b, b.dataset.showPick === pick.show));
     document.querySelector("#n-starred").textContent = $(".job").filter(j => stars.has(j.dataset.id)).length;
     $("[data-gone]").forEach(li => li.querySelector("b").textContent = stars.has(li.dataset.gone) ? "Starred: " : "");
@@ -526,6 +542,7 @@ JS = """
     j.querySelector(".star-slot").append(b);
   });
   $("[data-comp-pick]").forEach(b => b.onclick = () => { pick.comp = b.dataset.compPick; draw(); });
+  $("[data-type-pick]").forEach(b => b.onclick = () => { pick.type = b.dataset.typePick; draw(); });
   $("[data-show-pick]").forEach(b => b.onclick = () => { pick.show = b.dataset.showPick; draw(); });
   $("[data-needs-js]").forEach(el => el.hidden = false);
 
@@ -571,7 +588,7 @@ JS = """
   drawTheme();
 
   const start = new URLSearchParams(location.hash.slice(1));
-  for (const [k, attr] of [["comp", "compPick"], ["show", "showPick"]]) {
+  for (const [k, attr] of [["comp", "compPick"], ["type", "typePick"], ["show", "showPick"]]) {
     const v = start.get(k) || "";
     if ($("button").some(b => b.dataset[attr] === v)) pick[k] = v;
   }
@@ -589,6 +606,11 @@ def _page(view: str, content: str, views: list[dict], closed_html: str, now: dt.
         f'<a class="btn{" on" if name == view else ""}" href="{href}" data-page="{href}"'
         f'{" aria-current=" + chr(34) + "page" + chr(34) if name == view else ""}>{name}</a>'
         for name, href in (("Cards", "./"), ("List", "list.html")))
+    # Only groups with an open posting get a button.
+    present = {v["type"] for v in views}
+    types = "".join(
+        f'<button type="button" class="btn{"" if key else " on"}" data-type-pick="{key}">{name}</button>'
+        for key, name in [("", "All"), *((k, n) for k, n, _ in AIRCRAFT_GROUPS if k in present)])
     n_hiring = len({v["squadron_url"] for v in views})
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -619,6 +641,7 @@ def _page(view: str, content: str, views: list[dict], closed_html: str, now: dt.
   </div>
   <nav class="filters" aria-label="View"><small>View</small>{switch}</nav>
   <div class="filters" role="group" aria-label="Filter by component"><small>Component</small>{filters}</div>
+  <div class="filters" role="group" aria-label="Filter by aircraft" data-needs-js hidden><small>Aircraft</small>{types}</div>
   <div class="filters" role="group" aria-label="Filter by star" data-needs-js hidden><small>Show</small><button type="button" class="btn on" data-show-pick="">All</button><button type="button" class="btn" data-show-pick="starred">Starred <span id="n-starred"></span></button></div>
   <p class="empty" id="none" hidden>No postings match these filters.</p>
   {content or '<p class="empty">No open postings right now.</p>'}
