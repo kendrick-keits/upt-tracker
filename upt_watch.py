@@ -448,6 +448,7 @@ CSS = """
   footer { text-align:center; color:var(--mute); font-size:.8rem; padding-top:2rem; padding-bottom:2rem; }
   footer a { color:var(--mute); }
   @media (max-width:560px) {
+    header h1 { font-size:1.7rem; line-height:42px; }
     .theme { width:42px; height:42px; padding:0; justify-content:center; margin-top:.1rem; }
     .theme span { display:none; }
   }
