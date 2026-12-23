@@ -2,7 +2,7 @@
 
 ## 1.1
 - Deadline reminders on your phone 14, 7 and 2 days before a posting closes (never before 8 AM)
-- Star, applied and skip marks, saved only in your browser, with filters and a backup file
+- Star postings to keep them at the top, saved only in your browser, with a filter and a backup file
 - Days left bar on each posting
 - Home screen icon
 - An alert that fails to send is now retried on the next run

@@ -354,7 +354,7 @@ def _card(v: dict) -> str:
       <p class="meta">&#9992; {v['aircraft']} &nbsp;&middot;&nbsp; &#128205; {v['location']}</p>
       <p class="deadline">Deadline: <span class="dl">{when}</span></p>
       {v['bar']}
-      <div class="foot"><a class="view" href="{v['url']}" target="_blank" rel="noopener" aria-label="View job: {v['aircraft']}, {v['squadron']}">View job &rarr;</a><span class="marks"></span></div>
+      <div class="foot"><a class="view" href="{v['url']}" target="_blank" rel="noopener" aria-label="View job: {v['aircraft']}, {v['squadron']}">View job &rarr;</a><span class="star-slot"></span></div>
     </article>"""
 
 
@@ -367,7 +367,7 @@ def _row(v: dict) -> str:
         <div class="tags"><span class="tag">{v['comp']}</span>{NEW_TAG if v['new'] else ''}</div>
         <div>{v['date']}</div>
         <a class="view" href="{v['url']}" target="_blank" rel="noopener" aria-label="View job: {v['aircraft']}, {v['squadron']}">View job &rarr;</a>
-        <span class="marks"></span>
+        <span class="star-slot"></span>
       </article>"""
 
 
@@ -415,21 +415,16 @@ CSS = """
   .bar i { display:block; height:100%; border-radius:3px; background:#6f8fae; }
   .bar.mid i { background:var(--accent); }
   .bar.close i { background:var(--warn); }
-  .marks { display:flex; gap:.35rem; }
-  .mark { display:grid; place-items:center; width:36px; height:36px; padding:0; border:1px solid var(--line); border-radius:8px; background:transparent; color:var(--mute); cursor:pointer; }
-  .mark:hover { color:var(--ink); border-color:var(--mute); }
-  .mark svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
-  .mark.on { color:#0d1b2a; }
-  .mark.on[data-mark="star"] { background:var(--accent); border-color:var(--accent); }
-  .mark.on[data-mark="star"] svg { fill:currentColor; }
-  .mark.on[data-mark="applied"] { background:#5cc4b6; border-color:#5cc4b6; }
-  .mark.on[data-mark="skipped"] { background:var(--mute); border-color:var(--mute); }
-  .job.is-skipped > :not(.foot):not(.marks) { opacity:.5; }
+  .star { display:grid; place-items:center; width:36px; height:36px; padding:0; border:1px solid var(--line); border-radius:8px; background:transparent; color:var(--mute); cursor:pointer; }
+  .star:hover { color:var(--ink); border-color:var(--mute); }
+  .star svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:2; stroke-linejoin:round; }
+  .star.on { background:var(--accent); border-color:var(--accent); color:#0d1b2a; }
+  .star.on svg { fill:currentColor; }
   .mine p { margin:0 0 .75rem; color:var(--mute); font-size:.88rem; }
 
   .list h2 { margin:1.5rem 0 .6rem; }
   .rows { display:flex; flex-direction:column; gap:2px; border-radius:12px; overflow:hidden; }
-  .row { display:grid; grid-template-columns:90px 80px minmax(0,1fr) 115px 100px 80px 118px; align-items:center; column-gap:1rem; padding:.7rem 1.15rem; background:var(--panel); font-size:.9rem; }
+  .row { display:grid; grid-template-columns:90px 80px minmax(0,1fr) 115px 100px 80px 36px; align-items:center; column-gap:1rem; padding:.7rem 1.15rem; background:var(--panel); font-size:.9rem; }
   .row .days { color:var(--mute); }
   .row .bar { margin-top:.2rem; height:4px; }
   .row .num { font-size:1.4rem; font-weight:700; color:var(--ink); }
@@ -449,62 +444,48 @@ CSS = """
     .row > :nth-child(3) { grid-area:2 / 2 / auto / span 2; }
     .row > :nth-child(5) { grid-area:3 / 2; }
     .row > .view { grid-area:3 / 3; }
-    .row > .marks { grid-area:4 / 2 / auto / span 2; margin-top:.4rem; }
-    .mark { width:42px; height:42px; }
+    .row > .star-slot { grid-area:2 / 1 / auto / auto; align-self:start; margin-top:.35rem; }
+    .star { width:42px; height:42px; }
   }
 """
 
 # Filters postings, and carries the choice over when switching between the two pages.
-# Marks (starred, applied, skipped) live only in the visitor's browser: nothing is sent anywhere.
+# Stars live only in the visitor's browser: nothing is sent anywhere.
 JS = """
   const $ = (q, el = document) => [...el.querySelectorAll(q)];
-  const KEY = "upt-marks";
-  const MARKS = {
-    star:    ["Star", '<path d="M12 3l2.7 5.6 6.1.8-4.5 4.3 1.1 6.1L12 16.9l-5.4 2.9 1.1-6.1L3.2 9.4l6.1-.8z"/>'],
-    applied: ["Applied", '<path d="M5 12.5l4.5 4.5L19 7.5"/>'],
-    skipped: ["Skip", '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>'],
-  };
-  const clean = o => Object.fromEntries(Object.entries(o && typeof o === "object" ? o : {})
-    .filter(([id, m]) => /^[0-9]+$/.test(id) && Object.hasOwn(MARKS, m)));
-  let marks = {};
-  const load = () => { try { marks = clean(JSON.parse(localStorage.getItem(KEY))); } catch { } };
-  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(marks)); } catch { } };
-  const pick = { comp: "", mine: "" };
+  const KEY = "upt-stars";
+  const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.7 5.6 6.1.8-4.5 4.3 1.1 6.1L12 16.9l-5.4 2.9 1.1-6.1L3.2 9.4l6.1-.8z"/></svg>';
+  const clean = list => (Array.isArray(list) ? list : []).filter(id => typeof id === "string" && /^[0-9]+$/.test(id));
+  let stars = new Set();
+  const load = () => { try { stars = new Set(clean(JSON.parse(localStorage.getItem(KEY)))); } catch { } };
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify([...stars])); } catch { } };
+  const pick = { comp: "", show: "" };
 
+  function press(b, on) { b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); }
   function draw() {
     $(".job").forEach(j => {
-      const m = marks[j.dataset.id] || "";
-      j.classList.toggle("is-skipped", m === "skipped");
-      j.hidden = (!!pick.comp && j.dataset.comp !== pick.comp) || (!!pick.mine && m !== pick.mine);
-      $(".mark", j).forEach(b => {
-        const on = b.dataset.mark === m;
-        b.classList.toggle("on", on);
-        b.setAttribute("aria-pressed", on);
-      });
+      const on = stars.has(j.dataset.id);
+      j.hidden = (!!pick.comp && j.dataset.comp !== pick.comp) || (pick.show === "starred" && !on);
+      press(j.querySelector(".star"), on);
     });
     $(".list section").forEach(s => s.hidden = !s.querySelector(".job:not([hidden])"));
-    document.querySelector("#none").hidden = !$(".job").length || !!document.querySelector(".job:not([hidden])");
+    const none = document.querySelector("#none");
+    none.hidden = !$(".job").length || !!document.querySelector(".job:not([hidden])");
+    none.textContent = pick.show && !stars.size ? "No starred postings yet. Tap the star on a posting to add it here." : "No postings match these filters.";
     $("[data-comp-pick]").forEach(b => press(b, b.dataset.compPick === pick.comp));
-    $("[data-mine-pick]").forEach(b => {
-      const m = b.dataset.minePick;
-      press(b, m === pick.mine);
-      if (m) b.querySelector("span").textContent = $(".job").filter(j => marks[j.dataset.id] === m).length;
-    });
-    $("[data-gone]").forEach(li => {
-      const m = marks[li.dataset.gone];
-      li.querySelector("b").textContent = m === "star" ? "Starred: " : m === "applied" ? "Applied: " : "";
-    });
+    $("[data-show-pick]").forEach(b => press(b, b.dataset.showPick === pick.show));
+    document.querySelector("#n-starred").textContent = $(".job").filter(j => stars.has(j.dataset.id)).length;
+    $("[data-gone]").forEach(li => li.querySelector("b").textContent = stars.has(li.dataset.gone) ? "Starred: " : "");
     const hash = new URLSearchParams(Object.entries(pick).filter(([, v]) => v)).toString();
     $("[data-page]").forEach(a => a.href = a.dataset.page + (hash && "#" + hash));
     history.replaceState(null, "", hash ? "#" + hash : location.pathname + location.search);
   }
-  function press(b, on) { b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); }
 
-  // Starred postings go first and skipped ones last. Only on load, so nothing jumps as you tap.
+  // Starred postings go first. Only on load, so nothing jumps as you tap.
   function arrange() {
-    const rank = j => ({ star: 0, skipped: 2 })[marks[j.dataset.id]] ?? 1;
-    $(".cards, .rows").forEach(box => box.append(...$(".job", box).sort((a, b) => rank(a) - rank(b))));
-    const list = document.querySelector(".list"), starred = $(".list .job").filter(j => rank(j) === 0);
+    const starred = $(".job").filter(j => stars.has(j.dataset.id));
+    const cards = document.querySelector(".cards"), list = document.querySelector(".list");
+    if (cards) cards.prepend(...starred);
     if (list && starred.length) {
       const top = document.createElement("section");
       top.innerHTML = '<h2>Starred</h2><div class="rows"></div>';
@@ -514,44 +495,40 @@ JS = """
   }
 
   $(".job").forEach(j => {
-    const name = j.querySelector("h3").textContent;
-    for (const [m, [label, path]] of Object.entries(MARKS)) {
-      const b = document.createElement("button");
-      b.type = "button"; b.className = "mark"; b.dataset.mark = m; b.title = label;
-      b.setAttribute("aria-label", label + ": " + name);
-      b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + path + "</svg>";
-      b.onclick = () => {
-        load();
-        if (marks[j.dataset.id] === m) delete marks[j.dataset.id]; else marks[j.dataset.id] = m;
-        save(); draw();
-      };
-      j.querySelector(".marks").append(b);
-    }
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "star"; b.title = "Star"; b.innerHTML = ICON;
+    b.setAttribute("aria-label", "Star: " + j.querySelector("h3").textContent);
+    b.onclick = () => {
+      load();
+      if (!stars.delete(j.dataset.id)) stars.add(j.dataset.id);
+      save(); draw();
+    };
+    j.querySelector(".star-slot").append(b);
   });
   $("[data-comp-pick]").forEach(b => b.onclick = () => { pick.comp = b.dataset.compPick; draw(); });
-  $("[data-mine-pick]").forEach(b => b.onclick = () => { pick.mine = b.dataset.minePick; draw(); });
+  $("[data-show-pick]").forEach(b => b.onclick = () => { pick.show = b.dataset.showPick; draw(); });
   $("[data-needs-js]").forEach(el => el.hidden = false);
 
   document.querySelector("#export").onclick = () => {
     const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([JSON.stringify(marks, null, 2)], { type: "application/json" }));
-    a.download = "upt-my-list.json"; a.click();
+    a.href = URL.createObjectURL(new Blob([JSON.stringify([...stars])], { type: "application/json" }));
+    a.download = "upt-stars.json"; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
   const file = document.querySelector("#file"), note = document.querySelector("#note");
   document.querySelector("#import").onclick = () => file.click();
   file.onchange = async () => {
     try {
-      const got = clean(JSON.parse(await file.files[0].text())), n = Object.keys(got).length;
-      load(); Object.assign(marks, got); save(); draw();
-      note.textContent = n ? "Loaded " + n + " marked posting" + (n === 1 ? "." : "s.") : "No marked postings in that file.";
-    } catch { note.textContent = "That file isn't a saved list."; }
+      const got = clean(JSON.parse(await file.files[0].text()));
+      load(); got.forEach(id => stars.add(id)); save(); draw();
+      note.textContent = got.length ? "Loaded " + got.length + (got.length === 1 ? " star." : " stars.") : "No stars in that file.";
+    } catch { note.textContent = "That file isn't a saved star list."; }
     file.value = "";
   };
   addEventListener("storage", e => { if (e.key === KEY) { load(); draw(); } });
 
   const start = new URLSearchParams(location.hash.slice(1));
-  for (const [k, attr] of [["comp", "compPick"], ["mine", "minePick"]]) {
+  for (const [k, attr] of [["comp", "compPick"], ["show", "showPick"]]) {
     const v = start.get(k) || "";
     if ($("button").some(b => b.dataset[attr] === v)) pick[k] = v;
   }
@@ -569,10 +546,6 @@ def _page(view: str, content: str, views: list[dict], closed_html: str, now: dt.
         f'<a class="btn{" on" if name == view else ""}" href="{href}" data-page="{href}"'
         f'{" aria-current=" + chr(34) + "page" + chr(34) if name == view else ""}>{name}</a>'
         for name, href in (("Cards", "./"), ("List", "list.html")))
-    mine = "".join(
-        f'<button type="button" class="btn" data-mine-pick="{key}">{label}</button>' for key, label in (
-            ("", "All"), ("star", "Starred <span></span>"), ("applied", "Applied <span></span>"),
-            ("skipped", "Skipped <span></span>")))
     n_hiring = len({v["squadron_url"] for v in views})
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -601,17 +574,17 @@ def _page(view: str, content: str, views: list[dict], closed_html: str, now: dt.
   </div>
   <nav class="filters" aria-label="View"><small>View</small>{switch}</nav>
   <div class="filters" role="group" aria-label="Filter by component"><small>Component</small>{filters}</div>
-  <div class="filters" role="group" aria-label="Filter by my list" data-needs-js hidden><small>My list</small>{mine}</div>
+  <div class="filters" role="group" aria-label="Filter by star" data-needs-js hidden><small>Show</small><button type="button" class="btn on" data-show-pick="">All</button><button type="button" class="btn" data-show-pick="starred">Starred <span id="n-starred"></span></button></div>
   <p class="empty" id="none" hidden>No postings match these filters.</p>
   {content or '<p class="empty">No open postings right now.</p>'}
   <h2>Recently removed UPT postings</h2>
   <ul class="past">{closed_html}</ul>
   <section class="mine" data-needs-js hidden>
-    <h2>My list</h2>
-    <p>Stars and other marks are saved only in this browser, and nobody else can see them. Save a copy to back them up or move them to another device.</p>
+    <h2>Your stars</h2>
+    <p>Stars are saved only in this browser, and nobody else can see them. Save a copy to back them up or move them to another device.</p>
     <button type="button" class="btn" id="export">Save a copy</button>
     <button type="button" class="btn" id="import">Load a copy</button>
-    <input type="file" id="file" accept=".json,application/json" aria-label="Saved list" hidden>
+    <input type="file" id="file" accept=".json,application/json" aria-label="Saved stars" hidden>
     <p id="note" role="status" style="margin-top:.75rem"></p>
   </section>
 </main>
