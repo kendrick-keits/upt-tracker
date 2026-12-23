@@ -371,32 +371,41 @@ def _row(v: dict) -> str:
       </article>"""
 
 
+# Dark is the main look. Light is the same navy, orange and teal, darkened where text needs it.
+LIGHT = ("color-scheme:light; --bg:#eef2f6; --panel:#ffffff; --line:#c3ced9; --ink:#14213a; --mute:#52606f; "
+         "--accent:#e08a47; --link:#a84e10; --ok:#1f7f74; --warn:#bf3f17; --track:#dde5ec; --far:#5c7f9f; --tag:#e8edf2;")
+
 CSS = """
-  :root { --bg:#0d1b2a; --panel:#1b263b; --line:#33415c; --ink:#e0e1dd; --mute:#9aa5b1; --accent:#f4a261; --ok:#2a9d8f; --warn:#e76f51; }
+  :root { color-scheme:dark; --bg:#0d1b2a; --panel:#1b263b; --line:#33415c; --ink:#e0e1dd; --mute:#9aa5b1; --accent:#f4a261; --link:#f4a261; --ok:#2a9d8f; --warn:#e76f51; --track:#0d1b2a; --far:#6f8fae; --tag:rgba(154,165,177,.15); }
+  :root[data-theme="light"] { LIGHT }
+  @media (prefers-color-scheme:light) { :root:not([data-theme="dark"]) { LIGHT } }
   * { box-sizing:border-box; }
   [hidden] { display:none !important; }
   body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--bg); color:var(--ink); line-height:1.5; }
   header, main, footer { max-width:1080px; margin:auto; padding:0 1.25rem; }
   header { padding-top:2.5rem; padding-bottom:1.25rem; }
+  .theme { display:none; float:right; align-items:center; gap:.45rem; margin:.35rem 0 .5rem 1rem; }
+  .theme svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+  .js .theme { display:inline-flex; }
   header h1 { margin:0; font-size:2rem; }
   header p { margin:.35rem 0 0; color:var(--mute); }
   a:focus-visible, button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
   .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:1rem; margin-bottom:1.25rem; }
   .stat { background:var(--panel); border-radius:10px; padding:.9rem 1.2rem; }
-  .stat b { display:block; font-size:1.8rem; color:var(--accent); }
+  .stat b { display:block; font-size:1.8rem; color:var(--link); }
   .stat span { color:var(--mute); font-size:.9rem; }
   .filters { display:flex; gap:.5rem; margin-bottom:.6rem; flex-wrap:wrap; align-items:center; }
   .filters small { color:var(--mute); width:4.5rem; }
   .btn { background:var(--panel); color:var(--ink); border:1px solid var(--line); border-radius:999px; padding:.3rem .85rem; cursor:pointer; font:inherit; font-size:.85rem; text-decoration:none; }
   .btn.on { background:var(--accent); color:#1b263b; border-color:var(--accent); font-weight:600; }
   .tags { display:flex; gap:.35rem; flex-wrap:wrap; align-items:center; }
-  .tag { font-size:.7rem; font-weight:700; padding:.12rem .5rem; border-radius:4px; background:rgba(154,165,177,.15); color:var(--mute); }
+  .tag { font-size:.7rem; font-weight:700; padding:.12rem .5rem; border-radius:4px; background:var(--tag); color:var(--mute); }
   .tag.new { background:var(--ok); color:#fff; }
   .job h3 { margin:0; font-size:1.1rem; }
   .job h3 a { color:var(--ink); text-decoration:none; }
-  .job h3 a:hover { color:var(--accent); }
+  .job h3 a:hover { color:var(--link); }
   .meta { margin:.15rem 0 0; color:var(--mute); font-size:.9rem; }
-  .view { color:var(--accent); text-decoration:none; font-weight:600; font-size:.9rem; white-space:nowrap; }
+  .view { color:var(--link); text-decoration:none; font-weight:600; font-size:.9rem; white-space:nowrap; }
   .view:hover { text-decoration:underline; }
   h2 { font-size:1rem; color:var(--mute); text-transform:uppercase; letter-spacing:.08em; margin:2.25rem 0 1rem; }
   .empty { color:var(--mute); }
@@ -411,8 +420,8 @@ CSS = """
   .card .bar { margin-top:.6rem; }
   .card .foot { display:flex; align-items:center; justify-content:space-between; gap:.5rem; margin-top:auto; padding-top:.7rem; }
 
-  .bar { height:6px; border-radius:3px; background:#0d1b2a; overflow:hidden; }
-  .bar i { display:block; height:100%; border-radius:3px; background:#6f8fae; }
+  .bar { height:6px; border-radius:3px; background:var(--track); overflow:hidden; }
+  .bar i { display:block; height:100%; border-radius:3px; background:var(--far); }
   .bar.mid i { background:var(--accent); }
   .bar.close i { background:var(--warn); }
   .star { display:grid; place-items:center; width:36px; height:36px; padding:0; border:1px solid var(--line); border-radius:8px; background:transparent; color:var(--mute); cursor:pointer; }
@@ -438,6 +447,10 @@ CSS = """
   ul.past li { margin-bottom:.25rem; }
   footer { text-align:center; color:var(--mute); font-size:.8rem; padding-top:2rem; padding-bottom:2rem; }
   footer a { color:var(--mute); }
+  @media (max-width:560px) {
+    .theme { width:42px; height:42px; padding:0; justify-content:center; margin-top:.1rem; }
+    .theme span { display:none; }
+  }
   @media (max-width:820px) {
     .row { grid-template-columns:84px minmax(0,1fr) auto; column-gap:.75rem; row-gap:2px; padding:.8rem 1rem; }
     .row > :nth-child(4) { grid-area:1 / 3; }
@@ -447,9 +460,15 @@ CSS = """
     .row > .star-slot { grid-area:2 / 1 / auto / auto; align-self:start; margin-top:.35rem; }
     .star { width:42px; height:42px; }
   }
-"""
+""".replace("LIGHT", LIGHT)
 
 # Filters postings, and carries the choice over when switching between the two pages.
+# Runs in <head> so a saved choice applies before anything is drawn.
+THEME_JS = """
+  document.documentElement.classList.add("js");
+  try { const t = localStorage.getItem("upt-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch { }
+"""
+
 # Stars live only in the visitor's browser: nothing is sent anywhere.
 JS = """
   const $ = (q, el = document) => [...el.querySelectorAll(q)];
@@ -527,6 +546,29 @@ JS = """
   };
   addEventListener("storage", e => { if (e.key === KEY) { load(); draw(); } });
 
+  // Light or dark: follows the device until you use the switch, and again once both agree.
+  const root = document.documentElement, device = matchMedia("(prefers-color-scheme: light)");
+  const themeButton = document.querySelector("#theme");
+  const isLight = () => root.dataset.theme ? root.dataset.theme === "light" : device.matches;
+  function drawTheme() {
+    const light = isLight();
+    const label = light ? "Dark mode" : "Light mode";
+    themeButton.lastChild.textContent = themeButton.title = label;
+    themeButton.setAttribute("aria-label", label);
+    themeButton.querySelector("path").setAttribute("d", light
+      ? "M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"
+      : "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4");
+    document.querySelector("meta[name=theme-color]").content = getComputedStyle(root).getPropertyValue("--bg").trim();
+  }
+  themeButton.onclick = () => {
+    const want = isLight() ? "dark" : "light";
+    if (want === (device.matches ? "light" : "dark")) delete root.dataset.theme; else root.dataset.theme = want;
+    try { if (root.dataset.theme) localStorage.setItem("upt-theme", want); else localStorage.removeItem("upt-theme"); } catch { }
+    drawTheme();
+  };
+  device.addEventListener("change", drawTheme);
+  drawTheme();
+
   const start = new URLSearchParams(location.hash.slice(1));
   for (const [k, attr] of [["comp", "compPick"], ["show", "showPick"]]) {
     const v = start.get(k) || "";
@@ -559,9 +601,11 @@ def _page(view: str, content: str, views: list[dict], closed_html: str, now: dt.
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="manifest" href="manifest.json">
 <style>{CSS}</style>
+<script>{THEME_JS}</script>
 </head>
 <body>
 <header>
+  <button type="button" class="btn theme" id="theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d=""/></svg><span></span></button>
   <h1>&#9992; UPT Job Tracker</h1>
   <p>Open Undergraduate Pilot Training postings from Guard and Reserve squadrons on MilRecruiter.</p>
 </header>
