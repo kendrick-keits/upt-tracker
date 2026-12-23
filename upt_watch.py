@@ -9,8 +9,9 @@ allows these):
   2. /squadrons/<name> for each squadron accepting UPT - its open jobs with
      aircraft, application deadline and job link
 
-Sends a phone alert for each new UPT posting and rebuilds two web pages of all
-open UPT postings: index.html (cards) and list.html (one line per posting). Rated postings are ignored.
+Sends a phone alert for each new UPT posting, reminds you before deadlines, and
+rebuilds two web pages of all open UPT postings: index.html (cards) and
+list.html (one line per posting). Rated postings are ignored.
 
 Standard library only - no pip installs needed.
 
@@ -21,11 +22,12 @@ Usage:
                                       # (D holds <squadron-slug>.html files)
 
 Environment variables (all optional):
-  NTFY_TOPIC    ntfy.sh topic for phone push alerts (e.g. kendrick-upt-7q2m9x)
+  NTFY_TOPIC    ntfy.sh topic for phone push alerts (keep it private: anyone who knows it can read them)
   NTFY_SERVER   defaults to https://ntfy.sh
   SITE_URL      link opened when you tap an alert
   SITE_DOMAIN   custom domain for GitHub Pages, e.g. jobs.peanutsandalmonds.com
   SITE_TZ       time zone for dates on the pages (default America/Denver)
+  REMIND_DAYS   days before a deadline to send a reminder (default 14,7,2; "off" for none)
   DELAY         seconds between squadron page requests (default 1.5)
 """
 
@@ -35,6 +37,7 @@ import html
 import json
 import os
 import re
+import shutil
 import sys
 import time
 import urllib.request
@@ -48,6 +51,8 @@ STATE_FILE = ROOT / "data" / "state.json"
 SITE_DIR = ROOT / "site"
 USER_AGENT = "Mozilla/5.0 (personal UPT job watcher; checks every few hours)"
 JOB_TYPE = "UPT"
+VERSION = "1.1"
+ASSETS_DIR = ROOT / "assets"
 
 
 # --------------------------------------------------------------------------
@@ -151,10 +156,39 @@ def save_state(state: dict) -> None:
     STATE_FILE.write_text(json.dumps(state, indent=2, sort_keys=True))
 
 
+def _reminders_due(job: dict, today: dt.date) -> list[int]:
+    """Reminder points (e.g. 14, 7) this posting's deadline has already reached."""
+    deadline = _deadline(job)
+    if not deadline or deadline < today:
+        return []
+    points = map(int, re.findall(r"\d+", os.environ.get("REMIND_DAYS", "").strip() or "14,7,2"))
+    return sorted(n for n in points if (deadline - today).days <= n)
+
+
+def deadline_reminders(state: dict, now: str) -> list[str]:
+    """One alert each time a posting reaches a reminder point. Waits for daytime."""
+    local = dt.datetime.fromisoformat(now).astimezone(_local_tz())
+    if local.hour < REMIND_FROM_HOUR:
+        return []
+    alerts = []
+    dated = [j for j in state["jobs"].values() if j.get("active") and _deadline(j)]
+    for job in sorted(dated, key=_deadline):
+        due = _reminders_due(job, local.date())
+        if not due or due[0] in job.get("reminded", []):
+            continue
+        job["reminded"] = due
+        days = (_deadline(job) - local.date()).days
+        when = {0: "CLOSES TODAY", 1: "CLOSES TOMORROW"}.get(days, f"CLOSES IN {days} DAYS")
+        alerts.append(f"{when}: {job['aircraft']} - {job['squadron']} ({job['component']}), "
+                      f"{job['location']}. Apply by {_nice_date(_deadline(job))}. {job['url']}")
+    return alerts
+
+
 def update_state(state, squadrons, jobs_by_slug, failed_slugs, now) -> list[str]:
     alerts = []
     first_run = state["last_checked"] is None
     seen_ids = set()
+    today = dt.datetime.fromisoformat(now).astimezone(_local_tz()).date()
 
     for sq in squadrons:
         old_sq = state["squadrons"].get(sq["id"], {})
@@ -168,11 +202,15 @@ def update_state(state, squadrons, jobs_by_slug, failed_slugs, now) -> list[str]
             if rec is None:
                 state["jobs"][job["id"]] = {**info, "first_seen": now, "last_seen": now, "active": True}
                 if not first_run:
+                    # This alert already gives the deadline, so don't also send a reminder now.
+                    state["jobs"][job["id"]]["reminded"] = _reminders_due(job, today)
                     alerts.append(
                         f"NEW {job['type']}: {job['aircraft']} - {sq['name']} ({sq['component']}), "
                         f"{sq['location']}. Deadline {job['deadline'] or 'not listed'}. {job['url']}"
                     )
             else:
+                if rec.get("deadline") != job["deadline"]:
+                    rec["reminded"] = _reminders_due(job, today) if rec.get("active") else []
                 if rec.get("deadline") != job["deadline"] and rec.get("active"):
                     alerts.append(
                         f"DEADLINE CHANGED {job['type']}: {sq['name']} "
@@ -212,10 +250,13 @@ def notify(alerts: list[str]) -> None:
         print("(NTFY_TOPIC not set - alerts printed only)")
         return
     server = os.environ.get("NTFY_SERVER", "https://ntfy.sh").rstrip("/")
+    reminders = sum(a.startswith("CLOSES") for a in alerts)
+    title = (f"UPT deadline reminder ({reminders})" if reminders == len(alerts)
+             else f"MilRecruiter: {len(alerts)} UPT update(s)")
     req = urllib.request.Request(
         f"{server}/{topic}", data="\n\n".join(alerts).encode("utf-8"), method="POST",
         headers={
-            "Title": f"MilRecruiter: {len(alerts)} UPT update(s)",
+            "Title": title,
             "Tags": "airplane",
             "Click": os.environ.get("SITE_URL", SQUADRONS_URL),
             "User-Agent": USER_AGENT,
@@ -230,6 +271,8 @@ def notify(alerts: list[str]) -> None:
 # --------------------------------------------------------------------------
 
 SOON_DAYS = 14
+BAR_DAYS = 90            # the days left bar starts filling this many days out
+REMIND_FROM_HOUR = 8     # no reminders in the middle of the night
 SHORT_COMPONENT = {"Air National Guard": "Guard", "Air Force Reserve": "Reserve"}
 
 
@@ -283,7 +326,12 @@ def _view(job: dict, today: dt.date, baseline: dt.date) -> dict:
 
     first = _date(job.get("first_seen"))
     comp = job.get("component", "")
+    fill = max(6, round(100 * (1 - days / BAR_DAYS))) if days is not None and 0 <= days <= BAR_DAYS else 0
+    level = "close" if days is not None and days <= SOON_DAYS else "mid" if days is not None and days <= 45 else ""
+    bar = (f'<div class="bar {level}" aria-hidden="true"><i style="width:{fill}%"></i></div>'
+           if days is not None and days >= 0 else "")
     return {
+        "id": e(job["id"]), "bar": bar,
         "aircraft": e(job["aircraft"]), "squadron": e(job["squadron"]), "location": e(job["location"]),
         "url": e(job["url"]), "squadron_url": e(job["squadron_url"]),
         "comp": e(SHORT_COMPONENT.get(comp, comp)), "component": e(comp),
@@ -300,24 +348,26 @@ NEW_TAG = '<span class="tag new">NEW</span>'
 def _card(v: dict) -> str:
     when = f"<b>{v['date']}</b> &middot; {v['left']}" if v["dated"] else f"<b>{v['left']}</b>"
     return f"""
-    <article class="card job{' soon' if v['soon'] else ''}" data-comp="{v['comp']}">
+    <article class="card job{' soon' if v['soon'] else ''}" data-id="{v['id']}" data-comp="{v['comp']}">
       <div class="tags"><span class="tag">{v['component']}</span>{NEW_TAG if v['new'] else ''}</div>
       <h3><a href="{v['squadron_url']}" target="_blank" rel="noopener">{v['squadron']}</a></h3>
       <p class="meta">&#9992; {v['aircraft']} &nbsp;&middot;&nbsp; &#128205; {v['location']}</p>
-      <p class="deadline">Application deadline: <span class="dl">{when}</span></p>
-      <a class="view" href="{v['url']}" target="_blank" rel="noopener" aria-label="View job: {v['aircraft']}, {v['squadron']}">View job &rarr;</a>
+      <p class="deadline">Deadline: <span class="dl">{when}</span></p>
+      {v['bar']}
+      <div class="foot"><a class="view" href="{v['url']}" target="_blank" rel="noopener" aria-label="View job: {v['aircraft']}, {v['squadron']}">View job &rarr;</a><span class="marks"></span></div>
     </article>"""
 
 
 def _row(v: dict) -> str:
     return f"""
-      <article class="row job{' soon' if v['soon'] else ''}" data-comp="{v['comp']}">
-        <div class="days"><span class="num{'' if v['unit'] else ' word'}">{v['num']}</span> {v['unit']}</div>
+      <article class="row job{' soon' if v['soon'] else ''}" data-id="{v['id']}" data-comp="{v['comp']}">
+        <div class="days"><span class="num{'' if v['unit'] else ' word'}">{v['num']}</span> {v['unit']}{v['bar']}</div>
         <div class="aircraft">{v['aircraft']}</div>
         <div><h3><a href="{v['squadron_url']}" target="_blank" rel="noopener">{v['squadron']}</a></h3><p class="meta">{v['location']}</p></div>
         <div class="tags"><span class="tag">{v['comp']}</span>{NEW_TAG if v['new'] else ''}</div>
         <div>{v['date']}</div>
         <a class="view" href="{v['url']}" target="_blank" rel="noopener" aria-label="View job: {v['aircraft']}, {v['squadron']}">View job &rarr;</a>
+        <span class="marks"></span>
       </article>"""
 
 
@@ -326,7 +376,7 @@ CSS = """
   * { box-sizing:border-box; }
   [hidden] { display:none !important; }
   body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--bg); color:var(--ink); line-height:1.5; }
-  header, main, footer { max-width:960px; margin:auto; padding:0 1.25rem; }
+  header, main, footer { max-width:1080px; margin:auto; padding:0 1.25rem; }
   header { padding-top:2.5rem; padding-bottom:1.25rem; }
   header h1 { margin:0; font-size:2rem; }
   header p { margin:.35rem 0 0; color:var(--mute); }
@@ -358,12 +408,30 @@ CSS = """
   .card .deadline { margin:.55rem 0 0; font-size:.88rem; color:var(--mute); }
   .card .dl b { color:var(--ink); }
   .card.soon .dl b { color:var(--warn); }
-  .card .view { margin-top:auto; padding-top:.6rem; }
+  .card .bar { margin-top:.6rem; }
+  .card .foot { display:flex; align-items:center; justify-content:space-between; gap:.5rem; margin-top:auto; padding-top:.7rem; }
+
+  .bar { height:6px; border-radius:3px; background:#0d1b2a; overflow:hidden; }
+  .bar i { display:block; height:100%; border-radius:3px; background:#6f8fae; }
+  .bar.mid i { background:var(--accent); }
+  .bar.close i { background:var(--warn); }
+  .marks { display:flex; gap:.35rem; }
+  .mark { display:grid; place-items:center; width:36px; height:36px; padding:0; border:1px solid var(--line); border-radius:8px; background:transparent; color:var(--mute); cursor:pointer; }
+  .mark:hover { color:var(--ink); border-color:var(--mute); }
+  .mark svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+  .mark.on { color:#0d1b2a; }
+  .mark.on[data-mark="star"] { background:var(--accent); border-color:var(--accent); }
+  .mark.on[data-mark="star"] svg { fill:currentColor; }
+  .mark.on[data-mark="applied"] { background:#5cc4b6; border-color:#5cc4b6; }
+  .mark.on[data-mark="skipped"] { background:var(--mute); border-color:var(--mute); }
+  .job.is-skipped > :not(.foot):not(.marks) { opacity:.5; }
+  .mine p { margin:0 0 .75rem; color:var(--mute); font-size:.88rem; }
 
   .list h2 { margin:1.5rem 0 .6rem; }
   .rows { display:flex; flex-direction:column; gap:2px; border-radius:12px; overflow:hidden; }
-  .row { display:grid; grid-template-columns:100px 85px minmax(0,1fr) 125px 105px 85px; align-items:center; column-gap:1rem; padding:.7rem 1.15rem; background:var(--panel); font-size:.9rem; }
+  .row { display:grid; grid-template-columns:90px 80px minmax(0,1fr) 115px 100px 80px 118px; align-items:center; column-gap:1rem; padding:.7rem 1.15rem; background:var(--panel); font-size:.9rem; }
   .row .days { color:var(--mute); }
+  .row .bar { margin-top:.2rem; height:4px; }
   .row .num { font-size:1.4rem; font-weight:700; color:var(--ink); }
   .row .num.word { font-size:1.1rem; }
   .row.soon .num { color:var(--warn); }
@@ -381,26 +449,113 @@ CSS = """
     .row > :nth-child(3) { grid-area:2 / 2 / auto / span 2; }
     .row > :nth-child(5) { grid-area:3 / 2; }
     .row > .view { grid-area:3 / 3; }
+    .row > .marks { grid-area:4 / 2 / auto / span 2; margin-top:.4rem; }
+    .mark { width:42px; height:42px; }
   }
 """
 
 # Filters postings, and carries the choice over when switching between the two pages.
+# Marks (starred, applied, skipped) live only in the visitor's browser: nothing is sent anywhere.
 JS = """
-  const buttons = [...document.querySelectorAll("[data-filter]")];
-  function show(pick) {
-    if (!buttons.some(b => b.dataset.filter === pick)) pick = "";
-    buttons.forEach(b => {
-      const on = b.dataset.filter === pick;
-      b.classList.toggle("on", on);
-      b.setAttribute("aria-pressed", on);
+  const $ = (q, el = document) => [...el.querySelectorAll(q)];
+  const KEY = "upt-marks";
+  const MARKS = {
+    star:    ["Star", '<path d="M12 3l2.7 5.6 6.1.8-4.5 4.3 1.1 6.1L12 16.9l-5.4 2.9 1.1-6.1L3.2 9.4l6.1-.8z"/>'],
+    applied: ["Applied", '<path d="M5 12.5l4.5 4.5L19 7.5"/>'],
+    skipped: ["Skip", '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>'],
+  };
+  const clean = o => Object.fromEntries(Object.entries(o && typeof o === "object" ? o : {})
+    .filter(([id, m]) => /^[0-9]+$/.test(id) && Object.hasOwn(MARKS, m)));
+  let marks = {};
+  const load = () => { try { marks = clean(JSON.parse(localStorage.getItem(KEY))); } catch { } };
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(marks)); } catch { } };
+  const pick = { comp: "", mine: "" };
+
+  function draw() {
+    $(".job").forEach(j => {
+      const m = marks[j.dataset.id] || "";
+      j.classList.toggle("is-skipped", m === "skipped");
+      j.hidden = (!!pick.comp && j.dataset.comp !== pick.comp) || (!!pick.mine && m !== pick.mine);
+      $(".mark", j).forEach(b => {
+        const on = b.dataset.mark === m;
+        b.classList.toggle("on", on);
+        b.setAttribute("aria-pressed", on);
+      });
     });
-    document.querySelectorAll(".job").forEach(j => j.hidden = !!pick && j.dataset.comp !== pick);
-    document.querySelectorAll(".list section").forEach(s => s.hidden = !s.querySelector(".job:not([hidden])"));
-    document.querySelectorAll("[data-page]").forEach(a => a.href = a.dataset.page + (pick ? "#" + pick : ""));
-    history.replaceState(null, "", pick ? "#" + pick : location.pathname + location.search);
+    $(".list section").forEach(s => s.hidden = !s.querySelector(".job:not([hidden])"));
+    document.querySelector("#none").hidden = !$(".job").length || !!document.querySelector(".job:not([hidden])");
+    $("[data-comp-pick]").forEach(b => press(b, b.dataset.compPick === pick.comp));
+    $("[data-mine-pick]").forEach(b => {
+      const m = b.dataset.minePick;
+      press(b, m === pick.mine);
+      if (m) b.querySelector("span").textContent = $(".job").filter(j => marks[j.dataset.id] === m).length;
+    });
+    $("[data-gone]").forEach(li => {
+      const m = marks[li.dataset.gone];
+      li.querySelector("b").textContent = m === "star" ? "Starred: " : m === "applied" ? "Applied: " : "";
+    });
+    const hash = new URLSearchParams(Object.entries(pick).filter(([, v]) => v)).toString();
+    $("[data-page]").forEach(a => a.href = a.dataset.page + (hash && "#" + hash));
+    history.replaceState(null, "", hash ? "#" + hash : location.pathname + location.search);
   }
-  buttons.forEach(b => b.onclick = () => show(b.dataset.filter));
-  show(decodeURIComponent(location.hash.slice(1)));
+  function press(b, on) { b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); }
+
+  // Starred postings go first and skipped ones last. Only on load, so nothing jumps as you tap.
+  function arrange() {
+    const rank = j => ({ star: 0, skipped: 2 })[marks[j.dataset.id]] ?? 1;
+    $(".cards, .rows").forEach(box => box.append(...$(".job", box).sort((a, b) => rank(a) - rank(b))));
+    const list = document.querySelector(".list"), starred = $(".list .job").filter(j => rank(j) === 0);
+    if (list && starred.length) {
+      const top = document.createElement("section");
+      top.innerHTML = '<h2>Starred</h2><div class="rows"></div>';
+      top.lastChild.append(...starred);
+      list.prepend(top);
+    }
+  }
+
+  $(".job").forEach(j => {
+    const name = j.querySelector("h3").textContent;
+    for (const [m, [label, path]] of Object.entries(MARKS)) {
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "mark"; b.dataset.mark = m; b.title = label;
+      b.setAttribute("aria-label", label + ": " + name);
+      b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + path + "</svg>";
+      b.onclick = () => {
+        load();
+        if (marks[j.dataset.id] === m) delete marks[j.dataset.id]; else marks[j.dataset.id] = m;
+        save(); draw();
+      };
+      j.querySelector(".marks").append(b);
+    }
+  });
+  $("[data-comp-pick]").forEach(b => b.onclick = () => { pick.comp = b.dataset.compPick; draw(); });
+  $("[data-mine-pick]").forEach(b => b.onclick = () => { pick.mine = b.dataset.minePick; draw(); });
+  $("[data-needs-js]").forEach(el => el.hidden = false);
+
+  document.querySelector("#export").onclick = () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(marks, null, 2)], { type: "application/json" }));
+    a.download = "upt-my-list.json"; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+  const file = document.querySelector("#file"), note = document.querySelector("#note");
+  document.querySelector("#import").onclick = () => file.click();
+  file.onchange = async () => {
+    try {
+      const got = clean(JSON.parse(await file.files[0].text())), n = Object.keys(got).length;
+      load(); Object.assign(marks, got); save(); draw();
+      note.textContent = n ? "Loaded " + n + " marked posting" + (n === 1 ? "." : "s.") : "No marked postings in that file.";
+    } catch { note.textContent = "That file isn't a saved list."; }
+    file.value = "";
+  };
+  addEventListener("storage", e => { if (e.key === KEY) { load(); draw(); } });
+
+  const start = new URLSearchParams(location.hash.slice(1));
+  for (const [k, attr] of [["comp", "compPick"], ["mine", "minePick"]]) {
+    const v = start.get(k) || "";
+    if ($("button").some(b => b.dataset[attr] === v)) pick[k] = v;
+  }
+  load(); arrange(); draw();
 """
 
 
@@ -408,12 +563,16 @@ def _page(view: str, content: str, views: list[dict], closed_html: str, now: dt.
     counts = {short: sum(v["comp"] == short for v in views) for short in SHORT_COMPONENT.values()}
     names = {"": "All", **{short: full for full, short in SHORT_COMPONENT.items()}}
     filters = "".join(
-        f'<button type="button" class="btn{"" if key else " on"}" data-filter="{key}" '
+        f'<button type="button" class="btn{"" if key else " on"}" data-comp-pick="{key}" '
         f'aria-pressed="{"false" if key else "true"}">{name}</button>' for key, name in names.items())
     switch = "".join(
         f'<a class="btn{" on" if name == view else ""}" href="{href}" data-page="{href}"'
         f'{" aria-current=" + chr(34) + "page" + chr(34) if name == view else ""}>{name}</a>'
         for name, href in (("Cards", "./"), ("List", "list.html")))
+    mine = "".join(
+        f'<button type="button" class="btn" data-mine-pick="{key}">{label}</button>' for key, label in (
+            ("", "All"), ("star", "Starred <span></span>"), ("applied", "Applied <span></span>"),
+            ("skipped", "Skipped <span></span>")))
     n_hiring = len({v["squadron_url"] for v in views})
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -421,6 +580,11 @@ def _page(view: str, content: str, views: list[dict], closed_html: str, now: dt.
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>UPT Job Tracker{' - List' if view == 'List' else ''}</title>
+<meta name="theme-color" content="#0d1b2a">
+<meta name="apple-mobile-web-app-title" content="UPT Tracker">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="manifest.json">
 <style>{CSS}</style>
 </head>
 <body>
@@ -437,11 +601,21 @@ def _page(view: str, content: str, views: list[dict], closed_html: str, now: dt.
   </div>
   <nav class="filters" aria-label="View"><small>View</small>{switch}</nav>
   <div class="filters" role="group" aria-label="Filter by component"><small>Component</small>{filters}</div>
+  <div class="filters" role="group" aria-label="Filter by my list" data-needs-js hidden><small>My list</small>{mine}</div>
+  <p class="empty" id="none" hidden>No postings match these filters.</p>
   {content or '<p class="empty">No open postings right now.</p>'}
   <h2>Recently removed UPT postings</h2>
   <ul class="past">{closed_html}</ul>
+  <section class="mine" data-needs-js hidden>
+    <h2>My list</h2>
+    <p>Stars and other marks are saved only in this browser, and nobody else can see them. Save a copy to back them up or move them to another device.</p>
+    <button type="button" class="btn" id="export">Save a copy</button>
+    <button type="button" class="btn" id="import">Load a copy</button>
+    <input type="file" id="file" accept=".json,application/json" aria-label="Saved list" hidden>
+    <p id="note" role="status" style="margin-top:.75rem"></p>
+  </section>
 </main>
-<footer>Data from the public <a href="{SQUADRONS_URL}">MilRecruiter squadron pages</a> &middot; {n_squadrons} squadrons tracked</footer>
+<footer>Data from the public <a href="{SQUADRONS_URL}">MilRecruiter squadron pages</a> &middot; {n_squadrons} squadrons tracked &middot; v{VERSION}</footer>
 <script>{JS}</script>
 </body>
 </html>
@@ -464,7 +638,7 @@ def build_site(state: dict) -> None:
     closed = sorted([j for j in jobs if not j.get("active")],
                     key=lambda j: j.get("closed_on", ""), reverse=True)[:25]
     closed_html = "".join(
-        f"<li>{e(j['squadron'])} ({e(j['aircraft'])}, {e(j['location'])}), deadline "
+        f"<li data-gone=\"{e(j['id'])}\"><b></b>{e(j['squadron'])} ({e(j['aircraft'])}, {e(j['location'])}), deadline "
         f"{e(_nice_date(_deadline(j)) if _deadline(j) else j.get('deadline') or 'not listed')}"
         + (f", removed {c:%b} {c.day}" if (c := _date(j.get("closed_on"))) else "") + "</li>"
         for j in closed) or "<li>None yet.</li>"
@@ -485,6 +659,13 @@ def build_site(state: dict) -> None:
     (SITE_DIR / "list.html").write_text(_page("List", rows, *common), encoding="utf-8")
     (SITE_DIR / "jobs.json").write_text(json.dumps(
         {"last_checked": state["last_checked"], "open": active, "recently_removed": closed}, indent=2))
+    (SITE_DIR / "manifest.json").write_text(json.dumps({
+        "name": "UPT Job Tracker", "short_name": "UPT Tracker", "start_url": "./", "display": "standalone",
+        "background_color": "#0d1b2a", "theme_color": "#0d1b2a",
+        "icons": [{"src": f"icon-{n}.png", "sizes": f"{n}x{n}", "type": "image/png", "purpose": purpose}
+                  for n in (192, 512) for purpose in ("any", "maskable")]}, indent=2))
+    for icon in ASSETS_DIR.glob("icon*"):
+        shutil.copyfile(icon, SITE_DIR / icon.name)
     domain = os.environ.get("SITE_DOMAIN", "").strip()
     if domain:
         (SITE_DIR / "CNAME").write_text(domain + "\n")
@@ -527,6 +708,12 @@ def main() -> int:
     state = load_state()
     first_run = state["last_checked"] is None
     alerts = update_state(state, squadrons, jobs_by_slug, failed, now)
+    if not first_run:
+        alerts += deadline_reminders(state, now)
+    unsent = state.pop("unsent", [])  # alerts a failed push left behind
+    if not args.no_notify:
+        alerts = unsent + alerts
+        state["unsent"] = alerts
     save_state(state)
     build_site(state)
 
@@ -537,7 +724,13 @@ def main() -> int:
     for a in alerts:
         print(" -", a)
     if not args.no_notify:
-        notify(alerts)
+        try:
+            notify(alerts)
+        except OSError as exc:
+            print(f"ERROR: push failed, will retry next run: {exc}", file=sys.stderr)
+            return 1
+        state["unsent"] = []
+        save_state(state)
     return 0
 
 
