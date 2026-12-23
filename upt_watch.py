@@ -17,13 +17,19 @@ Standard library only - no pip installs needed.
 
 Usage:
   python upt_watch.py                 # fetch live, alert, build page
-  python upt_watch.py --no-notify     # skip push notifications
+  python upt_watch.py --no-notify     # skip push and email alerts
+  python upt_watch.py --test-alert    # send a test push and email, nothing else
   python upt_watch.py --squadrons-html F --pages-dir D   # offline test
                                       # (D holds <squadron-slug>.html files)
 
 Environment variables (all optional):
   NTFY_TOPIC    ntfy.sh topic for phone push alerts (keep it private: anyone who knows it can read them)
   NTFY_SERVER   defaults to https://ntfy.sh
+  EMAIL_TO      address that gets email alerts (needs the two SMTP_ settings below)
+  SMTP_USER     sending account, e.g. a Gmail address
+  SMTP_PASSWORD its app password, never the normal account password
+  SMTP_HOST     defaults to smtp.gmail.com
+  SMTP_PORT     defaults to 465 (any other port uses STARTTLS)
   SITE_URL      link opened when you tap an alert
   SITE_DOMAIN   custom domain for GitHub Pages, e.g. jobs.peanutsandalmonds.com
   SITE_TZ       time zone for dates on the pages (default America/Denver)
@@ -38,9 +44,12 @@ import json
 import os
 import re
 import shutil
+import smtplib
+import ssl
 import sys
 import time
 import urllib.request
+from email.message import EmailMessage
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -51,7 +60,7 @@ STATE_FILE = ROOT / "data" / "state.json"
 SITE_DIR = ROOT / "site"
 USER_AGENT = "Mozilla/5.0 (personal UPT job watcher; checks every few hours)"
 JOB_TYPE = "UPT"
-VERSION = "1.2"
+VERSION = "1.3"
 ASSETS_DIR = ROOT / "assets"
 
 
@@ -242,28 +251,77 @@ def update_state(state, squadrons, jobs_by_slug, failed_slugs, now) -> list[str]
 # Notifications
 # --------------------------------------------------------------------------
 
-def notify(alerts: list[str]) -> None:
-    topic = os.environ.get("NTFY_TOPIC", "").strip()
-    if not alerts:
-        return
-    if not topic:
-        print("(NTFY_TOPIC not set - alerts printed only)")
-        return
-    server = os.environ.get("NTFY_SERVER", "https://ntfy.sh").rstrip("/")
-    reminders = sum(a.startswith("CLOSES") for a in alerts)
-    title = (f"UPT deadline reminder ({reminders})" if reminders == len(alerts)
-             else f"MilRecruiter: {len(alerts)} UPT update(s)")
+def _env(name: str, default: str = "") -> str:
+    return os.environ.get(name, "").strip() or default
+
+
+def _title(alerts: list[str]) -> str:
+    if all(a.startswith("CLOSES") for a in alerts):
+        return f"UPT deadline reminder ({len(alerts)})"
+    return f"MilRecruiter: {len(alerts)} UPT update(s)"
+
+
+def send_push(alerts: list[str]) -> None:
+    server = _env("NTFY_SERVER", "https://ntfy.sh").rstrip("/")
     req = urllib.request.Request(
-        f"{server}/{topic}", data="\n\n".join(alerts).encode("utf-8"), method="POST",
+        f"{server}/{_env('NTFY_TOPIC')}", data="\n\n".join(alerts).encode("utf-8"), method="POST",
         headers={
-            "Title": title,
+            "Title": _title(alerts),
             "Tags": "airplane",
-            "Click": os.environ.get("SITE_URL", SQUADRONS_URL),
+            "Click": _env("SITE_URL", SQUADRONS_URL),
             "User-Agent": USER_AGENT,
         },
     )
     with urllib.request.urlopen(req, timeout=30) as resp:
         print(f"Push sent ({resp.status})")
+
+
+def send_email(alerts: list[str]) -> None:
+    msg = EmailMessage()
+    msg["Subject"] = _title(alerts)
+    msg["From"] = f"UPT Tracker <{_env('SMTP_USER')}>"
+    msg["To"] = _env("EMAIL_TO")
+    msg.set_content("\n\n".join(alerts) + f"\n\nAll open postings: {_env('SITE_URL', SQUADRONS_URL)}\n")
+    host, port, tls = _env("SMTP_HOST", "smtp.gmail.com"), int(_env("SMTP_PORT", "465")), ssl.create_default_context()
+    if port == 465:
+        smtp = smtplib.SMTP_SSL(host, port, timeout=30, context=tls)
+    else:
+        smtp = smtplib.SMTP(host, port, timeout=30)
+    with smtp:
+        if port != 465:
+            smtp.starttls(context=tls)
+        smtp.login(_env("SMTP_USER"), _env("SMTP_PASSWORD").replace(" ", ""))
+        smtp.send_message(msg)
+    print("Email sent")
+
+
+# Each way of sending alerts, with the settings it needs.
+CHANNELS = {
+    "push": (send_push, ("NTFY_TOPIC",)),
+    "email": (send_email, ("EMAIL_TO", "SMTP_USER", "SMTP_PASSWORD")),
+}
+
+
+def notify(alerts: list[str], queue) -> dict[str, list[str]]:
+    """Send alerts every way that is set up. Returns what failed, to retry next run."""
+    if isinstance(queue, list):  # saved by version 1.2 or older
+        queue = {"push": queue}
+    failed = {}
+    for name, (send, needs) in CHANNELS.items():
+        missing = [n for n in needs if not _env(n)]
+        pending = queue.get(name, []) + alerts
+        if missing:
+            if len(missing) < len(needs):
+                print(f"({name} alerts are off: {', '.join(missing)} not set)")
+            continue
+        if not pending:
+            continue
+        try:
+            send(pending)
+        except (OSError, ValueError) as exc:
+            print(f"ERROR: {name} failed, will retry next run: {exc}", file=sys.stderr)
+            failed[name] = pending
+    return failed
 
 
 # --------------------------------------------------------------------------
@@ -762,7 +820,14 @@ def main() -> int:
     ap.add_argument("--squadrons-html", help="saved squadrons directory page (offline test)")
     ap.add_argument("--pages-dir", help="folder of saved squadron pages named <slug>.html (offline test)")
     ap.add_argument("--no-notify", action="store_true")
+    ap.add_argument("--test-alert", action="store_true", help="send a test push and email, then stop")
     args = ap.parse_args()
+
+    if args.test_alert:
+        for name, (_, needs) in CHANNELS.items():
+            if not all(map(_env, needs)):
+                print(f"{name}: not set up")
+        return 1 if notify(["TEST: UPT tracker alerts are working."], {}) else 0
 
     delay = float(os.environ.get("DELAY", "1.5"))
     offline = bool(args.squadrons_html)
@@ -794,10 +859,6 @@ def main() -> int:
     alerts = update_state(state, squadrons, jobs_by_slug, failed, now)
     if not first_run:
         alerts += deadline_reminders(state, now)
-    unsent = state.pop("unsent", [])  # alerts a failed push left behind
-    if not args.no_notify:
-        alerts = unsent + alerts
-        state["unsent"] = alerts
     save_state(state)
     build_site(state)
 
@@ -808,13 +869,9 @@ def main() -> int:
     for a in alerts:
         print(" -", a)
     if not args.no_notify:
-        try:
-            notify(alerts)
-        except OSError as exc:
-            print(f"ERROR: push failed, will retry next run: {exc}", file=sys.stderr)
-            return 1
-        state["unsent"] = []
+        state["unsent"] = notify(alerts, state.get("unsent", {}))
         save_state(state)
+        return 1 if state["unsent"] else 0
     return 0
 
 

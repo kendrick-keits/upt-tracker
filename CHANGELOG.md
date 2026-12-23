@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3
+- Email alerts, alongside or instead of phone alerts
+- `--test-alert` sends a test push and email
+- A failed push or email is retried on its own, without repeating the one that worked
+
 ## 1.2
 - Filter by aircraft: heavies, fighter / attack, helicopters, drones and trainers
 - All filters are behind one Filters button, with a star button next to it
