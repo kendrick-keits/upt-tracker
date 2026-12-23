@@ -390,6 +390,8 @@ def _row(v: dict) -> str:
 LIGHT = ("color-scheme:light; --bg:#eef2f6; --panel:#ffffff; --line:#c3ced9; --ink:#14213a; --mute:#52606f; "
          "--accent:#e08a47; --link:#a84e10; --ok:#1f7f74; --warn:#bf3f17; --track:#dde5ec; --far:#5c7f9f; --tag:#e8edf2;")
 
+STAR_PATH = "M12 3l2.7 5.6 6.1.8-4.5 4.3 1.1 6.1L12 16.9l-5.4 2.9 1.1-6.1L3.2 9.4l6.1-.8z"
+
 CSS = """
   :root { color-scheme:dark; --bg:#0d1b2a; --panel:#1b263b; --line:#33415c; --ink:#e0e1dd; --mute:#9aa5b1; --accent:#f4a261; --link:#f4a261; --ok:#2a9d8f; --warn:#e76f51; --track:#0d1b2a; --far:#6f8fae; --tag:rgba(154,165,177,.15); }
   :root[data-theme="light"] { LIGHT }
@@ -399,8 +401,7 @@ CSS = """
   body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--bg); color:var(--ink); line-height:1.5; }
   header, main, footer { max-width:1080px; margin:auto; padding:0 1.25rem; }
   header { padding-top:2.5rem; padding-bottom:1.25rem; }
-  .theme { display:none; float:right; align-items:center; gap:.45rem; margin:.35rem 0 .5rem 1rem; }
-  .theme svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+  .theme { display:none; float:right; margin:.35rem 0 .5rem 1rem; }
   .js .theme { display:inline-flex; }
   header h1 { margin:0; font-size:2rem; }
   header p { margin:.35rem 0 0; color:var(--mute); }
@@ -409,9 +410,18 @@ CSS = """
   .stat { background:var(--panel); border-radius:10px; padding:.9rem 1.2rem; }
   .stat b { display:block; font-size:1.8rem; color:var(--link); }
   .stat span { color:var(--mute); font-size:.9rem; }
-  .filters { display:flex; gap:.5rem; margin-bottom:.6rem; flex-wrap:wrap; align-items:center; }
-  .filters small { color:var(--mute); width:4.5rem; }
-  .btn { background:var(--panel); color:var(--ink); border:1px solid var(--line); border-radius:999px; padding:.3rem .85rem; cursor:pointer; font:inherit; font-size:.85rem; text-decoration:none; }
+  .toolbar, .group, .filters, .active { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; }
+  .toolbar .btn { min-height:38px; }
+  .toolbar .group { margin-right:auto; }
+  .btn svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+  .btn b:empty { display:none; }
+  .panel { margin-top:.75rem; padding:1rem 1.15rem; background:var(--panel); border-radius:12px; }
+  .panel .btn:not(.on) { background:var(--bg); }
+  .filters + .filters { margin-top:.75rem; }
+  .filters small { color:var(--mute); width:5rem; }
+  .active { margin-top:.75rem; color:var(--mute); font-size:.88rem; }
+  .chip svg { width:12px; height:12px; }
+  .btn { display:inline-flex; align-items:center; gap:.4rem; background:var(--panel); color:var(--ink); border:1px solid var(--line); border-radius:999px; padding:.3rem .85rem; cursor:pointer; font:inherit; font-size:.85rem; text-decoration:none; }
   .btn.on { background:var(--accent); color:#1b263b; border-color:var(--accent); font-weight:600; }
   .tags { display:flex; gap:.35rem; flex-wrap:wrap; align-items:center; }
   .tag { font-size:.7rem; font-weight:700; padding:.12rem .5rem; border-radius:4px; background:var(--tag); color:var(--mute); }
@@ -465,7 +475,8 @@ CSS = """
   @media (max-width:560px) {
     header h1 { font-size:1.7rem; line-height:42px; }
     .theme { width:42px; height:42px; padding:0; justify-content:center; margin-top:.1rem; }
-    .theme span { display:none; }
+    .theme span, #starred span { display:none; }
+    .filters small { width:100%; }
   }
   @media (max-width:820px) {
     .row { grid-template-columns:84px minmax(0,1fr) auto; column-gap:.75rem; row-gap:2px; padding:.8rem 1rem; }
@@ -489,7 +500,9 @@ THEME_JS = """
 JS = """
   const $ = (q, el = document) => [...el.querySelectorAll(q)];
   const KEY = "upt-stars";
-  const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.7 5.6 6.1.8-4.5 4.3 1.1 6.1L12 16.9l-5.4 2.9 1.1-6.1L3.2 9.4l6.1-.8z"/></svg>';
+  const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="STAR_PATH"/></svg>';
+  const CLOSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg>';
+  const starredButton = document.querySelector("#starred"), filterButton = document.querySelector("#filter-button"), panel = document.querySelector("#filters");
   const clean = list => (Array.isArray(list) ? list : []).filter(id => typeof id === "string" && /^[0-9]+$/.test(id));
   let stars = new Set();
   const load = () => { try { stars = new Set(clean(JSON.parse(localStorage.getItem(KEY)))); } catch { } };
@@ -509,13 +522,33 @@ JS = """
     none.textContent = pick.show && !stars.size ? "No starred postings yet. Tap the star on a posting to add it here." : "No postings match these filters.";
     $("[data-comp-pick]").forEach(b => press(b, b.dataset.compPick === pick.comp));
     $("[data-type-pick]").forEach(b => press(b, b.dataset.typePick === pick.type));
-    $("[data-show-pick]").forEach(b => press(b, b.dataset.showPick === pick.show));
-    document.querySelector("#n-starred").textContent = $(".job").filter(j => stars.has(j.dataset.id)).length;
+    press(starredButton, pick.show === "starred");
+    drawActive();
+    const n = $(".job").filter(j => stars.has(j.dataset.id)).length;
+    document.querySelector("#n-starred").textContent = n;
+    starredButton.setAttribute("aria-label", "Starred, " + n);
     $("[data-gone]").forEach(li => li.querySelector("b").textContent = stars.has(li.dataset.gone) ? "Starred: " : "");
     const hash = new URLSearchParams(Object.entries(pick).filter(([, v]) => v)).toString();
     $("[data-page]").forEach(a => a.href = a.dataset.page + (hash && "#" + hash));
     history.replaceState(null, "", hash ? "#" + hash : location.pathname + location.search);
   }
+
+  // How many postings are showing, plus a button to remove each filter that is on.
+  function drawActive() {
+    const all = $(".job"), on = [["comp", "compPick"], ["type", "typePick"]].filter(([k]) => pick[k]);
+    document.querySelector("#n-filters").textContent = on.length || "";
+    filterButton.classList.toggle("on", !!on.length);
+    document.querySelector("#active").hidden = !on.length && !pick.show;
+    document.querySelector("#shown").textContent = "Showing " + all.filter(j => !j.hidden).length + " of " + all.length;
+    document.querySelector("#chips").replaceChildren(...on.map(([k, attr]) => {
+      const name = $("#filters button").find(b => b.dataset[attr] === pick[k]).textContent, b = document.createElement("button");
+      b.type = "button"; b.className = "btn chip"; b.innerHTML = "<span></span>" + CLOSE;
+      b.firstChild.textContent = name; b.setAttribute("aria-label", "Remove filter: " + name);
+      b.onclick = () => { pick[k] = ""; draw(); filterButton.focus(); };
+      return b;
+    }));
+  }
+  function openPanel(open) { panel.hidden = !open; filterButton.setAttribute("aria-expanded", open); }
 
   // Starred postings go first. Only on load, so nothing jumps as you tap.
   function arrange() {
@@ -543,7 +576,10 @@ JS = """
   });
   $("[data-comp-pick]").forEach(b => b.onclick = () => { pick.comp = b.dataset.compPick; draw(); });
   $("[data-type-pick]").forEach(b => b.onclick = () => { pick.type = b.dataset.typePick; draw(); });
-  $("[data-show-pick]").forEach(b => b.onclick = () => { pick.show = b.dataset.showPick; draw(); });
+  starredButton.onclick = () => { pick.show = pick.show ? "" : "starred"; draw(); };
+  starredButton.title = "Starred";
+  filterButton.onclick = () => openPanel(panel.hidden);
+  addEventListener("keydown", e => { if (e.key === "Escape" && !panel.hidden) { openPanel(false); filterButton.focus(); } });
   $("[data-needs-js]").forEach(el => el.hidden = false);
 
   document.querySelector("#export").onclick = () => {
@@ -588,12 +624,13 @@ JS = """
   drawTheme();
 
   const start = new URLSearchParams(location.hash.slice(1));
-  for (const [k, attr] of [["comp", "compPick"], ["type", "typePick"], ["show", "showPick"]]) {
+  for (const [k, attr] of [["comp", "compPick"], ["type", "typePick"]]) {
     const v = start.get(k) || "";
     if ($("button").some(b => b.dataset[attr] === v)) pick[k] = v;
   }
+  if (start.get("show") === "starred") pick.show = "starred";
   load(); arrange(); draw();
-"""
+""".replace("STAR_PATH", STAR_PATH)
 
 
 def _page(view: str, content: str, views: list[dict], closed_html: str, now: dt.datetime, n_squadrons: int) -> str:
@@ -639,10 +676,16 @@ def _page(view: str, content: str, views: list[dict], closed_html: str, now: dt.
     <div class="stat"><b>{counts["Reserve"]}</b><span>Air Force Reserve</span></div>
     <div class="stat"><b>{now:%b} {now.day}</b><span>last checked {now.hour % 12 or 12}:{now:%M %p %Z}</span></div>
   </div>
-  <nav class="filters" aria-label="View"><small>View</small>{switch}</nav>
-  <div class="filters" role="group" aria-label="Filter by component"><small>Component</small>{filters}</div>
-  <div class="filters" role="group" aria-label="Filter by aircraft" data-needs-js hidden><small>Aircraft</small>{types}</div>
-  <div class="filters" role="group" aria-label="Filter by star" data-needs-js hidden><small>Show</small><button type="button" class="btn on" data-show-pick="">All</button><button type="button" class="btn" data-show-pick="starred">Starred <span id="n-starred"></span></button></div>
+  <div class="toolbar">
+    <nav class="group" aria-label="View">{switch}</nav>
+    <button type="button" class="btn" id="filter-button" aria-expanded="false" aria-controls="filters" data-needs-js hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M7 12h10M10 17h4"/></svg>Filters<b id="n-filters"></b></button>
+    <button type="button" class="btn" id="starred" aria-pressed="false" data-needs-js hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="{STAR_PATH}"/></svg><span>Starred</span><b id="n-starred"></b></button>
+  </div>
+  <div class="panel" id="filters" hidden>
+    <div class="filters" role="group" aria-label="Filter by component"><small>Component</small>{filters}</div>
+    <div class="filters" role="group" aria-label="Filter by aircraft"><small>Aircraft</small>{types}</div>
+  </div>
+  <div class="active" id="active" hidden><span id="shown" role="status"></span><span class="group" id="chips"></span></div>
   <p class="empty" id="none" hidden>No postings match these filters.</p>
   {content or '<p class="empty">No open postings right now.</p>'}
   <h2>Recently removed UPT postings</h2>

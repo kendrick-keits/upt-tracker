@@ -2,6 +2,7 @@
 
 ## 1.2
 - Filter by aircraft: heavies, fighter / attack, helicopters, drones and trainers
+- All filters are behind one Filters button, with a star button next to it
 
 ## 1.1
 - Deadline reminders on your phone 14, 7 and 2 days before a posting closes (never before 8 AM)
